@@ -4,12 +4,12 @@ export function clamp(value: number, minimum: number, maximum: number): number {
   return Math.min(maximum, Math.max(minimum, value))
 }
 
-export function effectivePosition(state: PlaybackState, now = Date.now()): number {
+export function effectivePosition(state: PlaybackState, now = Date.now(), clockOffsetMs = 0): number {
   const duration = Math.max(0, state.currentTrack?.durationSeconds || 0)
   let position = Math.max(0, state.positionSeconds || 0)
   if (state.status === 'playing') {
     const anchor = Date.parse(state.anchorServerTime || state.serverTime)
-    if (Number.isFinite(anchor)) position += Math.max(0, (now - anchor) / 1000)
+    if (Number.isFinite(anchor)) position += Math.max(0, (now + clockOffsetMs - anchor) / 1000)
   }
   return duration > 0 ? clamp(position, 0, duration) : position
 }

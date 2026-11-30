@@ -554,3 +554,68 @@ func TestListeningThresholdsClockAndArtistBadges(t *testing.T) {
 		t.Fatalf("previous from stopped: %+v %v", previous, err)
 	}
 }
+
+func TestPlaybackSnapshotAdvancesAnchorWithPosition(t *testing.T) {
+	storage, _ := openTestStore(t)
+	room := createTestRoom(t, storage)
+	id, _ := domain.NewID()
+	track := domain.NavidromeTrackRef{
+		ID: "track-sync", Title: "Sync Track", Artist: "Artist", Album: "Album",
+		DurationSeconds: 180, MusicFolderID: 1,
+	}
+	if _, _, err := storage.AddQueueEntry(t.Context(), room, domain.QueueEntry{
+		QueueID: id, Contributor: "admin", ContributorName: "Admin", Track: track,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	beforePlay, err := storage.Playback(t.Context(), room.RoomID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	playing, err := storage.ApplyPlayback(t.Context(), room.RoomID, "play", nil, beforePlay.Revision, "admin", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if playing.Status != domain.PlaybackPlaying || playing.AnchorServerTime == nil {
+		t.Fatalf("expected playing state with anchor: %+v", playing)
+	}
+
+	// Simulate 15 seconds of elapsed playback from stored position 10s.
+	pastAnchor := time.Now().UTC().Add(-15 * time.Second)
+	if _, err := storage.db.Exec(
+		"UPDATE rooms SET position_seconds = ?, anchor_unix_ms = ? WHERE room_id = ?",
+		10.0, unixMillis(pastAnchor), room.RoomID,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	snapshot, err := storage.Playback(t.Context(), room.RoomID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshot.PositionSeconds < 24.5 || snapshot.PositionSeconds > 26.0 {
+		t.Fatalf("expected materialized position near 25s, got %v", snapshot.PositionSeconds)
+	}
+	if snapshot.AnchorServerTime == nil || !snapshot.AnchorServerTime.Equal(snapshot.ServerTime) {
+		t.Fatalf("expected anchorServerTime (%v) to equal serverTime (%v)", snapshot.AnchorServerTime, snapshot.ServerTime)
+	}
+	// Computing effective position from the snapshot at serverTime must not double-count elapsed time.
+	if got := domain.EffectivePosition(snapshot, snapshot.ServerTime); got != snapshot.PositionSeconds {
+		t.Fatalf("effective position at serverTime = %v, want %v", got, snapshot.PositionSeconds)
+	}
+	if got := domain.EffectivePosition(snapshot, snapshot.ServerTime.Add(5*time.Second)); got < 29.5 || got > 31.0 {
+		t.Fatalf("effective position 5s later = %v, want ~30s", got)
+	}
+
+	// Pausing must still persist the true materialized position and clear the anchor.
+	paused, err := storage.ApplyPlayback(t.Context(), room.RoomID, "pause", nil, snapshot.Revision, "admin", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if paused.Status != domain.PlaybackPaused || paused.AnchorServerTime != nil {
+		t.Fatalf("expected paused state without anchor: %+v", paused)
+	}
+	if paused.PositionSeconds < 24.5 || paused.PositionSeconds > 26.5 {
+		t.Fatalf("expected paused position near 25s, got %v", paused.PositionSeconds)
+	}
+}

@@ -4,6 +4,27 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/en/1.1.
 
 ## [Unreleased]
 
+## [1.2.2] - 2026-11-30
+
+### Fixed
+
+- Fixed playback jumping forward when returning to the Music Room page from a
+  hidden browser tab or mobile background state:
+  - `gateway/internal/store/playback.go` (`scanPlayback`): when materializing
+    `positionSeconds` via `domain.EffectivePosition(state, now)` for a playing
+    track, advance `anchorServerTime` to `now` so clients no longer double-count
+    elapsed time since the original play/seek anchor.
+  - `room-ui/src/stores/room.ts` (`handleVisibility`, `scheduleReconnect`,
+    `handleEvent`, `applySnapshot`, `applyAudioPlayback`): refresh room state on
+    visibility return and WebSocket snapshot reconnect without forcing a hard
+    seek when the track, play status, and revision are unchanged and local audio
+    remains within the normal 2.25s drift tolerance.
+  - `room-ui/src/lib/sync.ts` (`effectivePosition`): compensate for
+    client-server clock skew using the observed `serverTime` offset so synced
+    playback stays steady across devices with skewed clocks.
+- Rebuilt embedded Web Listening Room production assets in
+  `gateway/internal/roomui/static`.
+
 ## [1.2.1] - 2026-11-18
 
 ### Security
@@ -182,7 +203,8 @@ beta.2; automatic updates are self-contained from beta.2 onward.
 - Signed GitHub Release staging, stable launcher activation, health rollback, Compose/systemd deployment, and OpenAPI/golden contracts.
 - MusicMate Navidrome link/provider compatibility types.
 
-[Unreleased]: https://github.com/mythezone/navidrome-music-room/compare/v1.2.1...HEAD
+[Unreleased]: https://github.com/mythezone/navidrome-music-room/compare/v1.2.2...HEAD
+[1.2.2]: https://github.com/mythezone/navidrome-music-room/compare/v1.2.1...v1.2.2
 [1.2.1]: https://github.com/mythezone/navidrome-music-room/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/mythezone/navidrome-music-room/compare/v1.1.0-dev...v1.2.0
 [1.1.0-dev]: https://github.com/mythezone/navidrome-music-room/compare/v1.0.0...v1.1.0-dev

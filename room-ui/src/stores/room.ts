@@ -93,6 +93,7 @@ export const useRoomStore = defineStore('room', () => {
   let preloadAudio: HTMLAudioElement | null = null
   let loadedTrackID = ''
   let pendingSeek: number | null = null
+  let serverClockOffsetMs = 0
 
   const room = computed<Room | null>(() => snapshot.value?.room || null)
   const self = computed<Member | null>(() => snapshot.value?.self || null)
@@ -257,8 +258,18 @@ export const useRoomStore = defineStore('room', () => {
     }
   }
 
+  function updateServerClockOffset(state: PlaybackState): void {
+    const serverMs = Date.parse(state.serverTime || '')
+    if (Number.isFinite(serverMs)) serverClockOffsetMs = serverMs - Date.now()
+  }
+
+  function currentExpectedPosition(state: PlaybackState): number {
+    return effectivePosition(state, Date.now(), serverClockOffsetMs)
+  }
+
   function applySnapshot(next: RoomSnapshot, forceAudio = false): void {
     const previous = snapshot.value?.playback
+    updateServerClockOffset(next.playback)
     if (next.updateNotice) updateNotice.value = next.updateNotice
     hasMoreHistory.value = next.history?.length >= 50
     snapshot.value = {
@@ -267,7 +278,11 @@ export const useRoomStore = defineStore('room', () => {
       queue: Array.isArray(next.queue) ? next.queue : [],
       history: mergeHistory(next.history || [], history.value),
     }
-    applyAudioPlayback(next.playback, forceAudio || previous?.currentTrack?.id !== next.playback.currentTrack?.id)
+    const stateChanged =
+      previous?.currentTrack?.id !== next.playback.currentTrack?.id ||
+      previous?.status !== next.playback.status ||
+      (previous !== undefined && previous.revision !== next.playback.revision)
+    applyAudioPlayback(next.playback, forceAudio || stateChanged)
   }
 
   function scheduleSessionRefresh(): void {
@@ -546,13 +561,13 @@ export const useRoomStore = defineStore('room', () => {
     reconnectAttempt += 1
     reconnectTimer = window.setTimeout(() => {
       reconnectTimer = null
-      void refreshSnapshot(true).catch(failTransient).finally(() => connectRealtime())
+      void refreshSnapshot(false).catch(failTransient).finally(() => connectRealtime())
     }, delay)
   }
 
   function handleEvent(event: GatewayEvent): void {
     if (event.type === 'snapshot') {
-      applySnapshot(event.payload as RoomSnapshot, true)
+      applySnapshot(event.payload as RoomSnapshot, false)
       return
     }
     if (event.type === 'chat_message' || event.type === 'chat_updated') {
@@ -612,8 +627,14 @@ export const useRoomStore = defineStore('room', () => {
   function applyPlaybackEvent(next: PlaybackState): void {
     if (!snapshot.value) return
     const previous = snapshot.value.playback
+    updateServerClockOffset(next)
     snapshot.value = { ...snapshot.value, playback: next }
-    applyAudioPlayback(next, previous.currentTrack?.id !== next.currentTrack?.id || previous.status !== next.status)
+    applyAudioPlayback(
+      next,
+      previous.currentTrack?.id !== next.currentTrack?.id ||
+        previous.status !== next.status ||
+        previous.revision !== next.revision,
+    )
   }
 
   function ensureAudio(): HTMLAudioElement | null {
@@ -657,10 +678,13 @@ export const useRoomStore = defineStore('room', () => {
   function applyAudioPlayback(next: PlaybackState, force = false): void {
     const player = ensureAudio()
     const track = next.currentTrack
-    const target = effectivePosition(next)
-    currentTime.value = target
-    if (!player || !subsonic) return
+    const target = currentExpectedPosition(next)
+    if (!player || !subsonic) {
+      currentTime.value = target
+      return
+    }
     if (!track) {
+      currentTime.value = target
       player.pause()
       player.removeAttribute('src')
       player.load()
@@ -671,6 +695,7 @@ export const useRoomStore = defineStore('room', () => {
     }
     const changed = loadedTrackID !== track.id
     if (changed) {
+      currentTime.value = target
       loadedTrackID = track.id
       audioDuration.value = 0
       lyrics.value = []
@@ -683,6 +708,8 @@ export const useRoomStore = defineStore('room', () => {
       preloadNext(next)
     } else if (force || needsHardSeek(player.currentTime, target)) {
       seekAudio(target)
+    } else if (!isListening.value || player.paused) {
+      currentTime.value = target
     }
     if (next.status === 'playing' && isListening.value) void safePlay()
     else player.pause()
@@ -750,7 +777,7 @@ export const useRoomStore = defineStore('room', () => {
     isListening.value = true
     autoplayBlocked.value = false
     if (playback.value) {
-      seekAudio(effectivePosition(playback.value))
+      seekAudio(currentExpectedPosition(playback.value))
       await safePlay()
     }
     updateMediaSession()
@@ -972,7 +999,7 @@ export const useRoomStore = defineStore('room', () => {
   async function synchronizePlayback(): Promise<void> {
     try {
       await refreshSnapshot(true)
-      if (playback.value) seekAudio(effectivePosition(playback.value))
+      if (playback.value) seekAudio(currentExpectedPosition(playback.value))
       showNotice('synced')
     } catch (cause) { failTransient(cause) }
   }
@@ -1202,13 +1229,13 @@ export const useRoomStore = defineStore('room', () => {
     if (progressTimer === null) {
       progressTimer = window.setInterval(() => {
         if (audio && isListening.value && !audio.paused) currentTime.value = audio.currentTime || 0
-        else if (playback.value?.status === 'playing') currentTime.value = effectivePosition(playback.value)
+        else if (playback.value?.status === 'playing') currentTime.value = currentExpectedPosition(playback.value)
       }, 250)
     }
     if (driftTimer === null) {
       driftTimer = window.setInterval(() => {
         if (!audio || !isListening.value || playback.value?.status !== 'playing') return
-        const expected = effectivePosition(playback.value)
+        const expected = currentExpectedPosition(playback.value)
         if (needsHardSeek(audio.currentTime, expected)) seekAudio(expected)
       }, 10_000)
     }
@@ -1260,7 +1287,7 @@ export const useRoomStore = defineStore('room', () => {
 
   function handleVisibility(): void {
     if (document.visibilityState !== 'visible' || phase.value !== 'ready') return
-    void refreshSnapshot(true).catch(failTransient)
+    void refreshSnapshot(false).catch(failTransient)
     if (!socket || socket.readyState > WebSocket.OPEN) connectRealtime()
   }
   document.addEventListener('visibilitychange', handleVisibility)

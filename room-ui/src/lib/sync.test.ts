@@ -32,6 +32,13 @@ describe('authoritative playback clock', () => {
     expect(needsHardSeek(20, 21.9)).toBe(false)
     expect(needsHardSeek(20, 22.3)).toBe(true)
   })
+
+  it('compensates for client-server clock skew using the observed offset', () => {
+    const serverTime = Date.parse('2026-09-02T12:00:00.000Z')
+    // Client clock is 5s ahead of server clock (clockOffsetMs = -5000).
+    expect(effectivePosition(state(), serverTime + 5000, -5000)).toBe(14)
+    expect(effectivePosition(state(), serverTime + 8250, -5000)).toBe(17.25)
+  })
 })
 
 describe('media presentation helpers', () => {

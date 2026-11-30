@@ -43,6 +43,9 @@ func scanPlayback(row scanner, now time.Time) (playbackRecord, error) {
 		record.State.CurrentTrack = &track
 	}
 	record.State.PositionSeconds = domain.EffectivePosition(record.State, now)
+	if record.State.Status == domain.PlaybackPlaying && record.State.AnchorServerTime != nil {
+		record.State.AnchorServerTime = timePointer(now)
+	}
 	return record, nil
 }
 

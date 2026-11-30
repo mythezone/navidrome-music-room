@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-version=${1:-1.2.1}
+version=${1:-1.2.2}
 version=${version#v}
 root_dir=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 dist_dir=${DIST_DIR:-$root_dir/dist}

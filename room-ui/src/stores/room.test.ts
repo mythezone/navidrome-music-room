@@ -171,6 +171,74 @@ describe('local audio synchronization', () => {
     expect(audio.currentTime).toBe(80)
     expect(store.currentTime).toBe(80)
   })
+
+  it('does not seek on visibilitychange or snapshot reconnect when playing within tolerance', async () => {
+    vi.setSystemTime(new Date('2026-11-30T10:00:00.000Z'))
+    vi.stubGlobal('WebSocket', class extends EventTarget {
+      static OPEN = 1
+      readyState = 1
+      close() { this.readyState = 3 }
+    })
+    localStorage.setItem('username', 'listener')
+    localStorage.setItem('subsonic-salt', 'abcdef')
+    localStorage.setItem('subsonic-token', '0123456789abcdef0123456789abcdef')
+    const initial = roomSnapshot()
+    initial.playback.status = 'playing'
+    initial.playback.positionSeconds = 10
+    initial.playback.serverTime = '2026-11-30T10:00:00.000Z'
+    initial.playback.anchorServerTime = '2026-11-30T10:00:00.000Z'
+    vi.spyOn(GatewayClient.prototype, 'exchange').mockResolvedValue(gatewaySession())
+    vi.spyOn(GatewayClient.prototype, 'join').mockResolvedValue({ room: initial.room })
+    const snapshotSpy = vi.spyOn(GatewayClient.prototype, 'snapshot').mockResolvedValue(initial)
+    vi.spyOn(GatewayClient.prototype, 'websocketTicket').mockResolvedValue({ webSocketURL: 'ws://localhost/socket', expiresAt: '' })
+    vi.spyOn(SubsonicClient.prototype, 'folders').mockResolvedValue([{ id: 7, name: 'Library' }])
+    vi.spyOn(SubsonicClient.prototype, 'browse').mockResolvedValue({ songs: [], albums: [], artists: [] })
+    vi.spyOn(SubsonicClient.prototype, 'starred').mockResolvedValue({ songs: [], albums: [], artists: [] })
+    vi.spyOn(SubsonicClient.prototype, 'playlists').mockResolvedValue([])
+    vi.spyOn(SubsonicClient.prototype, 'lyrics').mockResolvedValue([])
+
+    const store = room()
+    await store.start()
+    await store.startListening()
+    const audio = document.querySelector('audio')!
+    Object.defineProperty(audio, 'paused', { configurable: true, get: () => false })
+    expect(audio.currentTime).toBe(10)
+
+    // Simulate 15 seconds elapsed while tab was hidden and audio kept playing locally
+    // with 1.2s of harmless drift (within 2.25s tolerance) and 3s of server clock skew.
+    vi.setSystemTime(new Date('2026-11-30T10:00:15.000Z'))
+    audio.currentTime = 23.8
+    const currentTimeSetter = vi.spyOn(audio, 'currentTime', 'set')
+    const returned = roomSnapshot()
+    returned.playback.status = 'playing'
+    returned.playback.revision = initial.playback.revision
+    returned.playback.positionSeconds = 25
+    returned.playback.serverTime = '2026-11-30T10:00:12.000Z'
+    returned.playback.anchorServerTime = '2026-11-30T10:00:12.000Z'
+    snapshotSpy.mockResolvedValueOnce(returned)
+
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' })
+    document.dispatchEvent(new Event('visibilitychange'))
+    await Promise.resolve()
+    await Promise.resolve()
+
+    expect(snapshotSpy).toHaveBeenCalledTimes(2)
+    expect(currentTimeSetter).not.toHaveBeenCalled()
+    expect(audio.currentTime).toBe(23.8)
+
+    // Reconnect snapshot with the same revision and tolerance also must not force-seek.
+    store.handleEvent({ type: 'snapshot', payload: returned, roomID: store.roomID, serverTime: returned.playback.serverTime })
+    expect(currentTimeSetter).not.toHaveBeenCalled()
+
+    // Once real drift exceeds 2.25s, returning to the tab does resync.
+    audio.currentTime = 20
+    snapshotSpy.mockResolvedValueOnce(returned)
+    document.dispatchEvent(new Event('visibilitychange'))
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(currentTimeSetter).toHaveBeenCalledWith(25)
+    expect(audio.currentTime).toBe(25)
+  })
 })
 
 describe('realtime reconnection', () => {
