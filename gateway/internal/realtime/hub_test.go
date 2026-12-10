@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"testing"
 	"time"
+
+	"github.com/mythezone/navidrome-music-room/gateway/internal/domain"
 )
 
 func TestReconnectCancelsEmptyRoomPause(t *testing.T) {
@@ -61,5 +63,32 @@ func TestAllRoomsOnlineUsersDeduplicatesAndReturnsCopy(t *testing.T) {
 	rooms["one"][0] = "changed"
 	if next := hub.AllRoomsOnlineUsers(); next["one"][0] == "changed" {
 		t.Fatal("caller mutated hub state")
+	}
+}
+
+func TestListeningStateClearedOnLastClientDisconnect(t *testing.T) {
+	hub := NewHub(time.Second, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	first := &client{username: "alice"}
+	second := &client{username: "ALICE"}
+	hub.add("room", first)
+	hub.add("room", second)
+	hub.SetListeningState("room", "alice", domain.MemberListeningState{
+		Mode:   "solo",
+		Status: "playing",
+		SoloTrack: &domain.NavidromeTrackRef{
+			ID: "song-1", Title: "Night Track", Artist: "Night Artist", Album: "Night Album",
+		},
+	})
+	states := hub.ListeningStates("room")
+	if states["alice"].Mode != "solo" || states["alice"].SoloTrack == nil || states["alice"].SoloTrack.Title != "Night Track" {
+		t.Fatalf("expected solo listening state, got %+v", states)
+	}
+	hub.remove("room", first)
+	if states = hub.ListeningStates("room"); states["alice"].Mode != "solo" {
+		t.Fatalf("expected solo listening state while second tab connected, got %+v", states)
+	}
+	hub.remove("room", second)
+	if states = hub.ListeningStates("room"); len(states) != 0 {
+		t.Fatalf("expected listening state cleared on last disconnect, got %+v", states)
 	}
 }

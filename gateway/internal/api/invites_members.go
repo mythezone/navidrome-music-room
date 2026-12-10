@@ -21,6 +21,12 @@ type redeemInviteRequest struct {
 	Invite string `json:"invite"`
 }
 
+type updatePresenceRequest struct {
+	ListeningMode   string                    `json:"listeningMode"`
+	ListeningStatus string                    `json:"listeningStatus,omitempty"`
+	SoloTrack       *domain.NavidromeTrackRef `json:"soloTrack,omitempty"`
+}
+
 func (s *Server) listInvites(w http.ResponseWriter, r *http.Request) {
 	session, room, _, err := s.requireRoomAccess(r, false)
 	if err != nil {
@@ -252,18 +258,60 @@ func (s *Server) leaveRoom(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (s *Server) updatePresence(w http.ResponseWriter, r *http.Request) {
+	session, room, member, err := s.requireRoomAccess(r, true)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	var input updatePresenceRequest
+	if err := decodeJSON(w, r, &input); err != nil {
+		writeError(w, err)
+		return
+	}
+	mode := strings.ToLower(strings.TrimSpace(input.ListeningMode))
+	if mode != "together" && mode != "solo" {
+		writeError(w, domain.NewError(400, "presence_invalid", "Listening mode must be together or solo"))
+		return
+	}
+	state := s.hub.SetListeningState(room.RoomID, session.User.Username, domain.MemberListeningState{
+		Mode:      mode,
+		Status:    input.ListeningStatus,
+		SoloTrack: input.SoloTrack,
+	})
+	updated := *member
+	updated.ListeningMode = state.Mode
+	updated.ListeningStatus = state.Status
+	updated.SoloTrack = state.SoloTrack
+	for username := range s.hub.OnlineUsers(room.RoomID) {
+		if domain.EqualUsername(username, updated.Username) {
+			updated.Online = true
+			break
+		}
+	}
+	writeJSON(w, 200, updated)
+}
+
 func (s *Server) membersWithPresence(r *http.Request, roomID string) ([]domain.Member, error) {
 	members, err := s.store.ListMembers(r.Context(), roomID)
 	if err != nil {
 		return nil, err
 	}
 	online := s.hub.OnlineUsers(roomID)
+	listening := s.hub.ListeningStates(roomID)
 	for index := range members {
 		for username := range online {
 			if domain.EqualUsername(username, members[index].Username) {
 				members[index].Online = true
 				break
 			}
+		}
+		if state, ok := listening[strings.ToLower(members[index].Username)]; ok {
+			members[index].ListeningMode = state.Mode
+			members[index].ListeningStatus = state.Status
+			members[index].SoloTrack = state.SoloTrack
+		} else if members[index].Online {
+			members[index].ListeningMode = "together"
 		}
 	}
 	return members, nil

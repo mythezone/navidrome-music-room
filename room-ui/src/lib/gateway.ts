@@ -1,6 +1,6 @@
 import { errorText } from './i18n'
 import type {
-  ChatMessage, ChatPayload, MemberProfile, Period, PlaybackCommand, RoomSettings,
+  ChatMessage, ChatPayload, ListeningMode, Member, MemberProfile, Period, PlaybackCommand, RoomSettings,
   RoomRankings, RoomStatistics, RoomWish, StickerPack, WishPayload, WishFulfillment,
   GatewayErrorBody,
   GatewaySession,
@@ -228,6 +228,20 @@ export class GatewayClient {
 
   leave(roomID: string): Promise<void> {
     return this.request(`/rooms/${encodeURIComponent(roomID)}/leave`, { method: 'POST', body: {} })
+  }
+
+  updatePresence(
+    roomID: string,
+    payload: { listeningMode: ListeningMode; listeningStatus?: 'playing' | 'paused'; soloTrack?: TrackRef | null },
+  ): Promise<Member> {
+    return this.request(`/rooms/${encodeURIComponent(roomID)}/presence`, {
+      method: 'PUT',
+      body: {
+        listeningMode: payload.listeningMode,
+        ...(payload.listeningStatus ? { listeningStatus: payload.listeningStatus } : {}),
+        ...(payload.soloTrack ? { soloTrack: payload.soloTrack } : {}),
+      },
+    })
   }
 
   capabilities(): Promise<{ features: Record<string, boolean> }> {

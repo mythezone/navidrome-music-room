@@ -228,6 +228,29 @@ func TestRoomUIIsEmbeddedAndStreamsAssetsWithStrictHeaders(t *testing.T) {
 	}
 }
 
+func TestRoomLobbyRootServesEmbeddedClientAndAssets(t *testing.T) {
+	fixture := newAPIFixture(t)
+	response := fixture.request(t, http.MethodGet, "/", nil, "")
+	body := readBody(response)
+	response.Body.Close()
+	if response.StatusCode != http.StatusOK || !strings.Contains(body, "一起听歌 · Navidrome") {
+		t.Fatalf("root lobby UI failed: status=%d body=%s", response.StatusCode, body)
+	}
+	marker := `src="./assets/`
+	start := strings.Index(body, marker)
+	if start < 0 {
+		t.Fatalf("lobby UI asset not referenced: %s", body)
+	}
+	start += len(`src=".`)
+	end := strings.Index(body[start:], `"`)
+	assetPath := body[start : start+end]
+	assetResp := fixture.request(t, http.MethodGet, assetPath, nil, "")
+	defer assetResp.Body.Close()
+	if assetResp.StatusCode != http.StatusOK || !strings.Contains(assetResp.Header.Get("Content-Type"), "javascript") {
+		t.Fatalf("lobby UI asset failed: status=%d headers=%v", assetResp.StatusCode, assetResp.Header)
+	}
+}
+
 func TestRoomUIRedirectUsesRelativeLocationForProxyPrefix(t *testing.T) {
 	fixture := newAPIFixture(t)
 	roomID := "0123456789abcdef0123456789abcdef"
@@ -1039,4 +1062,80 @@ func TestUpdateNoticeIsAdminOnlyAndNotifiedOnce(t *testing.T) {
 	default:
 		t.Fatal("channel change did not schedule check")
 	}
+}
+
+func TestMemberListeningPresenceRESTAndWebSocket(t *testing.T) {
+	f, room, admin, member := communityFixture(t)
+	base := "/api/v1/rooms/" + room.RoomID
+	adminWS := f.connectWebSocket(t, room.RoomID, admin)
+	defer adminWS.Close()
+	memberWS := f.connectWebSocket(t, room.RoomID, member)
+	defer memberWS.Close()
+	readWebSocketEvent(t, adminWS, "snapshot")
+	readWebSocketEvent(t, memberWS, "snapshot")
+
+	var updatedMember domain.Member
+	f.expectJSON(t, "PUT", base+"/presence", member, map[string]any{
+		"listeningMode":   "solo",
+		"listeningStatus": "playing",
+		"soloTrack": map[string]any{
+			"id": "track-solo-1", "musicFolderID": 1, "albumID": "album-solo-1", "artistID": "artist-solo-1",
+			"title": "Solo Song", "artist": "Solo Artist", "album": "Solo Album", "durationSeconds": 215,
+		},
+	}, 200, &updatedMember)
+	if updatedMember.ListeningMode != "solo" || updatedMember.ListeningStatus != "playing" || updatedMember.SoloTrack == nil || updatedMember.SoloTrack.Title != "Solo Song" {
+		t.Fatalf("unexpected REST presence response: %+v", updatedMember)
+	}
+
+	// Admin receives WebSocket presence update containing member solo state.
+	var presenceEvent struct {
+		OnlineUsernames []string                               `json:"onlineUsernames"`
+		OnlineCount     int                                    `json:"onlineCount"`
+		Listening       map[string]domain.MemberListeningState `json:"listening"`
+	}
+	for range 6 {
+		ev := readWebSocketEvent(t, adminWS, "presence")
+		if err := json.Unmarshal(ev.Payload, &presenceEvent); err != nil {
+			t.Fatal(err)
+		}
+		if st, ok := presenceEvent.Listening["member"]; ok && st.Mode == "solo" {
+			break
+		}
+	}
+	if st := presenceEvent.Listening["member"]; st.Mode != "solo" || st.SoloTrack == nil || st.SoloTrack.ID != "track-solo-1" {
+		t.Fatalf("admin did not receive member solo presence: %+v", presenceEvent)
+	}
+
+	// Snapshot also reflects listeningMode + soloTrack.
+	var snapshot domain.Snapshot
+	f.expectJSON(t, "GET", base+"/snapshot", admin, nil, 200, &snapshot)
+	foundSolo := false
+	for _, m := range snapshot.Members {
+		if m.Username == "member" && m.ListeningMode == "solo" && m.SoloTrack != nil && m.SoloTrack.Artist == "Solo Artist" {
+			foundSolo = true
+		}
+	}
+	if !foundSolo {
+		t.Fatalf("snapshot members missing member solo track: %+v", snapshot.Members)
+	}
+
+	// Member switches back to together over WebSocket and clears soloTrack.
+	if err := memberWS.WriteJSON(map[string]any{"type": "presence", "listeningMode": "together"}); err != nil {
+		t.Fatal(err)
+	}
+	for range 6 {
+		ev := readWebSocketEvent(t, adminWS, "presence")
+		if err := json.Unmarshal(ev.Payload, &presenceEvent); err != nil {
+			t.Fatal(err)
+		}
+		if st, ok := presenceEvent.Listening["member"]; ok && st.Mode == "together" && st.SoloTrack == nil {
+			break
+		}
+	}
+	if st := presenceEvent.Listening["member"]; st.Mode != "together" || st.SoloTrack != nil {
+		t.Fatalf("expected member back in together mode without soloTrack: %+v", st)
+	}
+
+	// Invalid listeningMode is rejected.
+	f.expectJSON(t, "PUT", base+"/presence", member, map[string]any{"listeningMode": "invalid"}, 400, nil)
 }

@@ -50,6 +50,16 @@ export interface Room {
   updatedAt: string
 }
 
+export type ListeningMode = 'together' | 'solo'
+export type SoloRepeatMode = 'off' | 'all' | 'one'
+
+export interface MemberListeningState {
+  mode: ListeningMode
+  status?: 'playing' | 'paused'
+  soloTrack?: TrackRef
+  updatedAt?: string
+}
+
 export interface Member {
   roomID?: string
   username: string
@@ -57,6 +67,9 @@ export interface Member {
   role: 'owner' | 'manager' | 'member'
   active: boolean
   online: boolean
+  listeningMode?: ListeningMode
+  listeningStatus?: 'playing' | 'paused'
+  soloTrack?: TrackRef
   joinedAt: string
   lastSeenAt: string
 }

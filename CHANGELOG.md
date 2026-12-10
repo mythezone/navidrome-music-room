@@ -4,6 +4,21 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/en/1.1.
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-10
+
+### Added
+
+- Added the top-bar **一起听 / 自己听** (`Together / Solo`) listening mode switch in the Navidrome Web Listening Room with isolated personal queue, independent local audio & lyrics playback, repeat modes, and seamless room resync when returning to Together mode.
+- Added direct Solo entry (**先自己听歌**) from the Lobby and full **发送到一起听** (`Send to Together`) workflows for tracks, albums, and playlists, allowing listeners to push music to a chosen room, optionally send a room chat recommendation card, and jump into Together mode.
+- Added real-time member listening presence (`一起听` vs `自己听` with live `soloTrack` metadata) via `PUT /api/v1/rooms/{room_id}/presence` and WebSocket `presence` broadcasts, plus interactive member listening actions (play solo, request to room, and jump to artist or album) in `RoomInfoDialog` and `MemberProfileDialog`.
+- Added paginated 5000+ album catalog browsing (`catalog`, `subsonic.ts`) and configurable lyric timing offset calibration (`NowPlaying.vue`).
+
+### Changed
+
+- Updated `plugin/manifest.json` HTTP permissions to include loopback and RFC1918 CIDRs for Navidrome v0.65.0+ Docker bridge compatibility.
+- Updated `deploy/edge-nginx.conf` (`/music-room` redirect target and `absolute_redirect off`) and `compose.yaml` healthcheck proxy bypass (`wget -Y off`).
+- Rebuilt embedded Web Listening Room assets in `gateway/internal/roomui/static`.
+
 ## [1.2.2] - 2026-11-30
 
 ### Fixed

@@ -24,6 +24,7 @@ type client struct {
 type Hub struct {
 	mu          sync.RWMutex
 	rooms       map[string]map[*client]struct{}
+	listening   map[string]map[string]domain.MemberListeningState
 	emptyTimers map[string]*time.Timer
 	emptyDelay  time.Duration
 	onEmpty     emptyRoomCallback
@@ -32,7 +33,9 @@ type Hub struct {
 
 func NewHub(delay time.Duration, onEmpty emptyRoomCallback, logger *slog.Logger) *Hub {
 	return &Hub{
-		rooms: map[string]map[*client]struct{}{}, emptyTimers: map[string]*time.Timer{},
+		rooms:     map[string]map[*client]struct{}{},
+		listening: map[string]map[string]domain.MemberListeningState{},
+		emptyTimers: map[string]*time.Timer{},
 		emptyDelay: delay, onEmpty: onEmpty, logger: logger,
 	}
 }
@@ -78,14 +81,26 @@ func (h *Hub) Serve(ctx context.Context, roomID, username string, connection *we
 		if err != nil {
 			return
 		}
-		if messageType != websocket.TextMessage || len(body) > 4096 {
+		if messageType != websocket.TextMessage || len(body) > 16384 {
 			continue
 		}
 		var message struct {
-			Type string `json:"type"`
+			Type            string                    `json:"type"`
+			ListeningMode   string                    `json:"listeningMode"`
+			ListeningStatus string                    `json:"listeningStatus"`
+			SoloTrack       *domain.NavidromeTrackRef `json:"soloTrack"`
 		}
-		if json.Unmarshal(body, &message) == nil && message.Type == "ping" {
-			_ = item.writeJSON(domain.Event{Type: "pong", RoomID: roomID, ServerTime: time.Now().UTC(), Payload: map[string]any{}})
+		if json.Unmarshal(body, &message) == nil {
+			switch message.Type {
+			case "ping":
+				_ = item.writeJSON(domain.Event{Type: "pong", RoomID: roomID, ServerTime: time.Now().UTC(), Payload: map[string]any{}})
+			case "presence":
+				h.SetListeningState(roomID, username, domain.MemberListeningState{
+					Mode:      message.ListeningMode,
+					Status:    message.ListeningStatus,
+					SoloTrack: message.SoloTrack,
+				})
+			}
 		}
 	}
 }
@@ -100,6 +115,9 @@ func (h *Hub) Broadcast(roomID string, event domain.Event) {
 	}
 	h.mu.RUnlock()
 	for _, item := range clients {
+		if item.connection == nil {
+			continue
+		}
 		if err := item.writeJSON(event); err != nil {
 			_ = item.connection.Close()
 		}
@@ -124,6 +142,7 @@ func (h *Hub) CloseRoom(roomID string) {
 	h.mu.Lock()
 	clients := h.rooms[roomID]
 	delete(h.rooms, roomID)
+	delete(h.listening, roomID)
 	if timer := h.emptyTimers[roomID]; timer != nil {
 		timer.Stop()
 		delete(h.emptyTimers, roomID)
@@ -185,8 +204,22 @@ func (h *Hub) remove(roomID string, item *client) {
 	h.mu.Lock()
 	if clients := h.rooms[roomID]; clients != nil {
 		delete(clients, item)
+		stillConnected := false
+		for remaining := range clients {
+			if domain.EqualUsername(remaining.username, item.username) {
+				stillConnected = true
+				break
+			}
+		}
+		if !stillConnected && h.listening[roomID] != nil {
+			delete(h.listening[roomID], strings.ToLower(item.username))
+			if len(h.listening[roomID]) == 0 {
+				delete(h.listening, roomID)
+			}
+		}
 		if len(clients) == 0 {
 			delete(h.rooms, roomID)
+			delete(h.listening, roomID)
 			var timer *time.Timer
 			timer = time.AfterFunc(h.emptyDelay, func() {
 				h.mu.Lock()
@@ -207,6 +240,104 @@ func (h *Hub) remove(roomID string, item *client) {
 	h.broadcastPresence(roomID)
 }
 
+func sanitizeTrackRef(track *domain.NavidromeTrackRef) *domain.NavidromeTrackRef {
+	if track == nil || strings.TrimSpace(track.ID) == "" || strings.TrimSpace(track.Title) == "" {
+		return nil
+	}
+	clip := func(value string, limit int) string {
+		value = strings.TrimSpace(value)
+		if len(value) <= limit {
+			return value
+		}
+		return value[:limit]
+	}
+	duration := track.DurationSeconds
+	if duration < 0 {
+		duration = 0
+	}
+	return &domain.NavidromeTrackRef{
+		ID:              clip(track.ID, 256),
+		MusicFolderID:   track.MusicFolderID,
+		AlbumID:         clip(track.AlbumID, 256),
+		ArtistID:        clip(track.ArtistID, 256),
+		Title:           clip(track.Title, 512),
+		Artist:          clip(track.Artist, 512),
+		Album:           clip(track.Album, 512),
+		DurationSeconds: duration,
+		CoverArtID:      clip(track.CoverArtID, 256),
+	}
+}
+
+func normalizeListeningState(state domain.MemberListeningState) domain.MemberListeningState {
+	mode := strings.ToLower(strings.TrimSpace(state.Mode))
+	if mode != "solo" {
+		mode = "together"
+	}
+	status := strings.ToLower(strings.TrimSpace(state.Status))
+	if status != "playing" && status != "paused" {
+		status = ""
+	}
+	var track *domain.NavidromeTrackRef
+	if mode == "solo" {
+		track = sanitizeTrackRef(state.SoloTrack)
+	}
+	return domain.MemberListeningState{
+		Mode:      mode,
+		Status:    status,
+		SoloTrack: track,
+		UpdatedAt: time.Now().UTC(),
+	}
+}
+
+func (h *Hub) SetListeningState(roomID, username string, state domain.MemberListeningState) domain.MemberListeningState {
+	normalized := normalizeListeningState(state)
+	key := strings.ToLower(strings.TrimSpace(username))
+	if key != "" {
+		h.mu.Lock()
+		if h.listening[roomID] == nil {
+			h.listening[roomID] = map[string]domain.MemberListeningState{}
+		}
+		h.listening[roomID][key] = normalized
+		h.mu.Unlock()
+	}
+	h.broadcastPresence(roomID)
+	return normalized
+}
+
+func (h *Hub) ListeningStates(roomID string) map[string]domain.MemberListeningState {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	result := map[string]domain.MemberListeningState{}
+	roomListening := h.listening[roomID]
+	now := time.Now().UTC()
+	copyState := func(entry domain.MemberListeningState) domain.MemberListeningState {
+		copied := entry
+		if entry.SoloTrack != nil {
+			trackCopy := *entry.SoloTrack
+			copied.SoloTrack = &trackCopy
+		}
+		return copied
+	}
+	for item := range h.rooms[roomID] {
+		key := strings.ToLower(item.username)
+		if entry, ok := roomListening[key]; ok {
+			result[key] = copyState(entry)
+		} else {
+			result[key] = domain.MemberListeningState{Mode: "together"}
+		}
+	}
+	for key, entry := range roomListening {
+		if _, exists := result[key]; !exists && now.Sub(entry.UpdatedAt) <= 90*time.Second {
+			result[key] = copyState(entry)
+		}
+	}
+	return result
+}
+
+func (h *Hub) BroadcastPresence(roomID string) {
+	h.broadcastPresence(roomID)
+}
+
 func (h *Hub) broadcastPresence(roomID string) {
 	users := h.OnlineUsers(roomID)
 	usernames := make([]string, 0, len(users))
@@ -215,11 +346,19 @@ func (h *Hub) broadcastPresence(roomID string) {
 	}
 	slices.Sort(usernames)
 	h.Broadcast(roomID, domain.Event{
-		Type: "presence", Payload: map[string]any{"onlineUsernames": usernames, "onlineCount": len(usernames)},
+		Type: "presence",
+		Payload: map[string]any{
+			"onlineUsernames": usernames,
+			"onlineCount":     len(usernames),
+			"listening":       h.ListeningStates(roomID),
+		},
 	})
 }
 
 func (c *client) writeJSON(value any) error {
+	if c.connection == nil {
+		return nil
+	}
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
 	_ = c.connection.SetWriteDeadline(time.Now().Add(8 * time.Second))

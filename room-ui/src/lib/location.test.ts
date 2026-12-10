@@ -14,6 +14,11 @@ describe('room share links', () => {
   it('returns an empty room for malformed links', () => {
     expect(routeContext('/music-room/join/not-a-room', '')).toEqual({ gatewayPrefix: '', roomID: '', invitation: '' })
   })
+
+  it('recognizes root and reverse-proxy lobby landings', () => {
+    expect(routeContext('/music-room/', '')).toEqual({ gatewayPrefix: '/music-room', roomID: '', invitation: '', lobby: true })
+    expect(routeContext('/', '')).toEqual({ gatewayPrefix: '', roomID: '', invitation: '', lobby: true })
+  })
 })
 
 describe('Navidrome proof storage', () => {

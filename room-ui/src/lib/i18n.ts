@@ -106,6 +106,37 @@ back|Back to results|返回结果|返回結果|結果に戻る|Volver a resultad
 queueAll|Queue all|整张点播|整張點播|すべて追加|Añadir todo|Tout ajouter|Alle einreihen
 openAlbum|Open album|打开专辑|開啟專輯|アルバムを開く|Abrir álbum|Ouvrir l’album|Album öffnen
 openArtist|Open artist|打开歌手|開啟歌手|アーティストを開く|Abrir artista|Ouvrir l’artiste|Künstler öffnen
+openPlaylist|Open playlist|打开歌单|開啟歌單|プレイリストを開く|Abrir lista|Ouvrir la liste|Wiedergabeliste öffnen
+publicPlaylist|Shared playlist|公开推荐|公開推薦|公開プレイリスト|Lista compartida|Liste partagée|Geteilte Liste
+personalPlaylist|My playlist|我的歌单|我的歌單|マイプレイリスト|Mi lista|Ma liste|Meine Liste
+smartMixes|Recommended mixes|精选推荐|精選推薦|おすすめミックス|Mezclas recomendadas|Mix recommandés|Empfohlene Mixe
+mixRecent|Recently played|最近常听|最近常聽|最近よく聴く曲|Escuchado recientemente|Écoutés récemment|Zuletzt gehört
+mixFrequent|Most played|高频精选|高頻精選|よく聴くアルバム|Más escuchados|Les plus écoutés|Am meisten gehört
+mixRandom|Daily discovery|每日漫游|每日漫遊|デイリーディスカバリー|Descubrimiento diario|Découverte du jour|Tägliche Entdeckung
+lobbyTitle|Listening Rooms|一起听歌大厅|一起聽歌大廳|リスニングルーム|Salas de escucha|Salons d’écoute|Hörräume
+lobbyHint|Pick an open room to join synchronized playback.|选择一个开放中的房间，立即加入同步听歌。|選擇一個開放中的房間，立即加入同步聽歌。|公開中のルームを選んで同期再生に参加しましょう。|Elige una sala abierta para escuchar juntos.|Choisissez un salon ouvert pour écouter ensemble.|Wähle einen offenen Raum für gemeinsames Hören.
+lobbyEmpty|No open rooms right now|当前没有开放中的房间|目前沒有開放中的房間|現在開いているルームはありません|No hay salas abiertas ahora|Aucun salon ouvert pour le moment|Derzeit sind keine Räume geöffnet
+enterRoom|Enter room|进入房间|進入房間|ルームに入る|Entrar a la sala|Entrer dans le salon|Raum betreten
+switchRoom|Rooms|切换房间|切換房間|ルーム切替|Salas|Salons|Räume
+adminConsole|Admin console|管理控制台|管理主控台|管理コンソール|Consola de administración|Console d’administration|Verwaltungskonsole
+lyricOffset|Lyrics timing offset|歌词时间偏移|歌詞時間偏移|歌詞タイミング調整|Desfase de letra|Décalage des paroles|Liedtext-Versatz
+lyricEarlier|Lyrics 0.5s earlier|歌词提前 0.5 秒|歌詞提前 0.5 秒|歌詞を 0.5 秒早く|Letra 0,5 s antes|Paroles 0,5 s plus tôt|Text 0,5 s früher
+lyricLater|Lyrics 0.5s later|歌词延后 0.5 秒|歌詞延後 0.5 秒|歌詞を 0.5 秒遅く|Letra 0,5 s después|Paroles 0,5 s plus tard|Text 0,5 s später
+lyricReset|Reset lyrics offset|重置歌词偏移|重設歌詞偏移|歌詞のズレをリセット|Restablecer desfase|Réinitialiser le décalage|Versatz zurücksetzen
+lyricSeekHint|Click a line to seek|点击歌词可跳转进度|點擊歌詞可跳轉進度|行をクリックしてシーク|Pulsa una línea para saltar|Cliquez sur une ligne pour avancer|Zeile zum Springen anklicken
+requestMusicKicker|REQUEST MUSIC|REQUEST MUSIC|REQUEST MUSIC|REQUEST MUSIC|REQUEST MUSIC|REQUEST MUSIC|REQUEST MUSIC
+luckyPick|Lucky|Lucky|Lucky|Lucky|Lucky|Lucky|Lucky
+luckyTooltip|Pick 10 random items from this tab|从当前分类随机选出 10 项|從目前分類隨機選出 10 項|このタブからランダムに10件表示|Elegir 10 elementos al azar|Choisir 10 éléments au hasard|10 zufällige Einträge anzeigen
+makeWish|Wish|许愿|許願|ウィッシュ|Deseo|Souhait|Wunsch
+jumpToPage|Jump to|跳至|跳至|移動|Ir a|Aller à|Gehe zu
+goPage|Go|跳转|跳轉|移動|Ir|Aller|Los
+prevPage|Previous page|上一页|上一頁|前のページ|Página anterior|Page précédente|Vorherige Seite
+nextPage|Next page|下一页|下一頁|次のページ|Página siguiente|Page suivante|Nächste Seite
+tracksCount|{count} tracks|{count} 首|{count} 首|{count} 曲|{count} canciones|{count} titres|{count} Titel
+albumsCount|{count} albums|{count} 张专辑|{count} 張專輯|{count} アルバム|{count} álbumes|{count} albums|{count} Alben
+librarySummary|{albums} albums · {songs} tracks|{albums} 张专辑 · {songs} 首|{albums} 張專輯 · {songs} 首|{albums} アルバム · {songs} 曲|{albums} álbumes · {songs} pistas|{albums} albums · {songs} titres|{albums} Alben · {songs} Titel
+clearLucky|Show all|查看全部|查看全部|すべて表示|Ver todo|Tout afficher|Alle anzeigen
+noMatches|No matching results|没有匹配结果|沒有符合的結果|一致する結果がありません|Sin resultados|Aucun résultat|Keine Treffer
 unknownSong|Unknown song|未知歌曲|未知歌曲|不明な曲|Canción desconocida|Morceau inconnu|Unbekannter Titel
 unknownArtist|Unknown artist|未知歌手|未知歌手|不明なアーティスト|Artista desconocido|Artiste inconnu|Unbekannter Künstler
 unknownAlbum|Unknown album|未知专辑|未知專輯|不明なアルバム|Álbum desconocido|Album inconnu|Unbekanntes Album
@@ -217,6 +248,36 @@ error.feature_unavailable|This feature requires the updated room server.|此功�
 error.eq_unavailable|This browser cannot enable EQ.|此浏览器无法启用均衡器。|此瀏覽器無法啟用等化器。|このブラウザーでは EQ を有効にできません。|Este navegador no puede activar el EQ.|Ce navigateur ne peut pas activer l’égaliseur.|Dieser Browser kann EQ nicht aktivieren.
 error.request_invalid|Please check the submitted values.|请检查填写的内容。|請檢查填寫的內容。|入力内容を確認してください。|Comprueba los datos introducidos.|Vérifiez les valeurs saisies.|Bitte die Eingaben prüfen.
 error.network|Connection failed. Please retry.|连接失败，请重试。|連線失敗，請重試。|接続に失敗しました。再試行してください。|Error de conexión. Reinténtalo.|Échec de connexion. Réessayez.|Verbindung fehlgeschlagen. Bitte erneut versuchen.
+modeTogether|Listen together|一起听|一起聽|一緒に聴く|Escuchar juntos|Écouter ensemble|Gemeinsam hören
+modeSolo|Solo|自己听|自己聽|ソロ再生|Modo solo|En solo|Allein hören
+soloConnected|Solo personal playback (room keeps playing)|个人独立播放中（房间继续同步）|個人獨立播放中（房間繼續同步）|ソロ再生中（ルームは継続中）|Reproducción solo personal (la sala continúa)|Lecture en solo (le salon continue)|Allein-Wiedergabe (Raum läuft weiter)
+soloFromLobby|Listen solo first|先自己听歌|先自己聽歌|まずソロで聴く|Escuchar solo primero|Écouter en solo d’abord|Erst allein hören
+soloOnlyHint|Listening solo via Navidrome. Join a room anytime or push tracks to a room.|当前通过 Navidrome 自己听歌，可随时加入房间或推歌到一起听。|目前透過 Navidrome 自己聽歌，可隨時加入房間或推歌到一起聽。|Navidrome でソロ再生中です。いつでもルーム参加や送信が可能です。|Escuchando solo con Navidrome. Únete o envía temas cuando quieras.|Écoute en solo via Navidrome. Rejoignez un salon ou envoyez des titres.|Hört allein über Navidrome. Jederzeit Raum beitreten oder Titel senden.
+adoptRoomTrack|Follow room track|接力房间当前歌曲|接力房間目前歌曲|ルームの曲を継ぐ|Seguir canción de la sala|Reprendre le morceau du salon|Raum-Titel übernehmen
+adoptedRoomTrack|Loaded “{title}” into solo player|已接力房间歌曲「{title}」|已接力房間歌曲「{title}」|「{title}」をソロに読み込みました|Cargada «{title}» en modo solo|« {title} » chargé en solo|„{title}“ für Alleinhören geladen
+repeatOff|Play in order|顺序播放|順序播放|順番に再生|Orden normal|Lecture dans l’ordre|In Reihenfolge
+repeatAll|Repeat list|列表循环|列表循環|リストリピート|Repetir lista|Répéter la liste|Liste wiederholen
+repeatOne|Repeat one|单曲循环|單曲循環|1曲リピート|Repetir una|Répéter le titre|Titel wiederholen
+playSolo|Play solo|自己听|自己聽|ソロ再生|Reproducir solo|Écouter en solo|Allein abspielen
+queueSolo|Add to solo queue|加入自己听|加入自己聽|ソロ待機に追加|Añadir a mi cola|Ajouter en solo|Zur Allein-Liste
+queuedSolo|Added {title} to solo queue|已加入自己听：{title}|已加入自己聽：{title}|ソロに追加：{title}|Añadida a tu cola: {title}|Ajouté en solo : {title}|Eingereiht (Allein): {title}
+queueAllSolo|Queue all solo|整张加入自己听|整張加入自己聽|すべてソロに追加|Todo a mi cola|Tout en file solo|Alle zum Alleinhören
+sendToTogether|Send to Together|发送到一起听|發送到一起聽|ルームへ送る|Enviar a la sala|Envoyer au salon|An Raum senden
+sendAlbumToTogether|Send album to Together|整张发送到一起听|整張發送到一起聽|アルバムをルームへ送る|Enviar álbum a la sala|Envoyer l’album au salon|Album an Raum senden
+sentToTogether|Sent {title} to “{room}”|已将 {title} 发送到「{room}」|已將 {title} 發送到「{room}」|{title} を「{room}」へ送りました|{title} enviado a «{room}»|{title} envoyé vers « {room} »|{title} an „{room}“ gesendet
+sendToTogetherTitle|Send to listening room|发送到一起听房间|發送到一起聽房間|リスニングルームへ送る|Enviar a sala de escucha|Envoyer vers le salon d’écoute|An Hörraum senden
+targetRoom|Target room|目标房间|目標房間|送信先ルーム|Sala de destino|Salon cible|Zielraum
+recommendNotePlaceholder|Recommendation note (optional)|附带推荐语（可选）|附帶推薦語（可選）|おすすめメッセージ（任意）|Mensaje opcional|Mot de recommandation|Empfehlungsnotiz (optional)
+alsoShareToChat|Also post in room chat|同时发到群聊推荐|同時發到群聊推薦|チャットにも推薦投稿|Compartir también en el chat|Publier aussi dans le chat|Auch im Chat posten
+switchToTogetherAfterSend|Switch to Together mode right after|发送后立即切换到「一起听」|發送後立即切換到「一起聽」|送信後すぐに一緒に聴くモードへ|Cambiar a juntos después|Passer en mode ensemble après|Danach zu Gemeinsam wechseln
+confirmSendToTogether|Confirm send|确认发送到房间|確認發送到房間|ルームへ送信|Confirmar envío|Confirmer l’envoi|An Raum senden
+noOpenRooms|No open room available right now|暂无开放中的房间可接收推歌|暫無開放中的房間可接收推歌|オープン中のルームがありません|No hay salas abiertas|Aucun salon ouvert|Kein offener Raum verfügbar
+joinRoomMode|Join room|加入房间一起听|加入房間一起聽|ルームで一緒に聴く|Unirse a sala|Rejoindre un salon|Raum beitreten
+listeningTogetherBadge|Together|一起听|一起聽|一緒に|Juntos|Ensemble|Zusammen
+listeningSoloBadge|Solo|自己听|自己聽|ソロ|Solo|Solo|Allein
+memberListeningTrack|Listening solo: {title}|正在自己听：{title}|正在自己聽：{title}|ソロ再生中：{title}|Escuchando solo: {title}|Écoute en solo : {title}|Hört allein: {title}
+playSameSolo|Play solo|自己听同款|自己聽同款|ソロで聴く|Escuchar solo|Écouter en solo|Allein hören
+queueSameToRoom|Request in room|点播同款|點播同款|ルームに点播|Pedir en sala|Demander au salon|Im Raum wünschen
 `.trim().split('\n').map(row => row.split('|'))
 
 export const dictionaries = Object.fromEntries(locales.map((code, index) => [code,

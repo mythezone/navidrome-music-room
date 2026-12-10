@@ -277,3 +277,227 @@ describe('realtime reconnection', () => {
     expect(store.messages).toEqual([])
   })
 })
+
+describe('P1 lobby, playlists and lyrics timing offset', () => {
+  it('auto-joins when lobby finds one open room and shows picker for multiple rooms', async () => {
+    localStorage.setItem('username', 'listener')
+    localStorage.setItem('subsonic-salt', 'abcdef')
+    localStorage.setItem('subsonic-token', '0123456789abcdef0123456789abcdef')
+    vi.spyOn(GatewayClient.prototype, 'exchange').mockResolvedValue(gatewaySession())
+    const singleRoom = roomSnapshot().room
+    vi.spyOn(GatewayClient.prototype, 'rooms').mockResolvedValueOnce({ rooms: [singleRoom] })
+    const joinSpy = vi.spyOn(GatewayClient.prototype, 'join').mockResolvedValue({ room: singleRoom })
+    vi.spyOn(GatewayClient.prototype, 'snapshot').mockResolvedValue(roomSnapshot())
+    vi.spyOn(GatewayClient.prototype, 'websocketTicket').mockResolvedValue({ webSocketURL: 'ws://localhost/socket', expiresAt: '' })
+    vi.spyOn(SubsonicClient.prototype, 'folders').mockResolvedValue([{ id: 7, name: 'Library' }])
+    vi.spyOn(SubsonicClient.prototype, 'browse').mockResolvedValue({ songs: [], albums: [], artists: [] })
+    vi.spyOn(SubsonicClient.prototype, 'starred').mockResolvedValue({ songs: [], albums: [], artists: [] })
+    vi.spyOn(SubsonicClient.prototype, 'playlists').mockResolvedValue([])
+    vi.spyOn(SubsonicClient.prototype, 'lyrics').mockResolvedValue([])
+
+    const store = useRoomStore()
+    store.configure({ gatewayPrefix: '/music-room', roomID: '', invitation: '', lobby: true })
+    await store.start()
+    expect(joinSpy).toHaveBeenCalledWith(singleRoom.roomID)
+    expect(store.phase).toBe('ready')
+
+    // With two open rooms, stays in lobby picker phase
+    const secondRoom = { ...singleRoom, roomID: 'fedcba9876543210fedcba9876543210', name: 'Room B' }
+    vi.spyOn(GatewayClient.prototype, 'rooms').mockResolvedValueOnce({ rooms: [singleRoom, secondRoom] })
+    const store2 = useRoomStore()
+    store2.configure({ gatewayPrefix: '/music-room', roomID: '', invitation: '', lobby: true })
+    await store2.start()
+    expect(store2.phase).toBe('lobby')
+    expect(store2.availableRooms).toHaveLength(2)
+  })
+
+  it('adjusts and persists per-track lyrics timing offset cleanly', () => {
+    const store = useRoomStore()
+    store.snapshot = roomSnapshot()
+    store.lyrics = [
+      { time: 1.0, text: 'Line 1' },
+      { time: 5.0, text: 'Line 2' },
+      { time: 10.0, text: 'Line 3' },
+    ]
+    store.currentTime = 4.6
+    expect(store.activeLyricIndex).toBe(0)
+
+    store.adjustLyricOffset(0.5)
+    expect(store.lyricOffset).toBe(0.5)
+    expect(store.activeLyricIndex).toBe(1)
+
+    store.resetLyricOffset()
+    expect(store.lyricOffset).toBe(0)
+    expect(store.activeLyricIndex).toBe(0)
+  })
+})
+
+describe('solo listening mode, send-to-together & member listening presence', () => {
+  it('isolates room WebSocket playback events during solo mode and resyncs when returning to together', async () => {
+    vi.setSystemTime(new Date('2026-12-10T10:00:00.000Z'))
+    localStorage.setItem('username', 'listener')
+    localStorage.setItem('subsonic-salt', 'abcdef')
+    localStorage.setItem('subsonic-token', '0123456789abcdef0123456789abcdef')
+    vi.spyOn(GatewayClient.prototype, 'exchange').mockResolvedValue(gatewaySession())
+    vi.spyOn(GatewayClient.prototype, 'join').mockResolvedValue({ room: roomSnapshot().room })
+    vi.spyOn(GatewayClient.prototype, 'snapshot').mockResolvedValue(roomSnapshot())
+    vi.spyOn(GatewayClient.prototype, 'websocketTicket').mockResolvedValue({ webSocketURL: 'ws://localhost/socket', expiresAt: '' })
+    vi.spyOn(GatewayClient.prototype, 'updatePresence').mockResolvedValue({
+      roomID: roomSnapshot().room.roomID,
+      username: 'listener',
+      displayName: 'Listener',
+      role: 'member',
+      active: true,
+      online: true,
+      listeningMode: 'solo',
+      joinedAt: '2026-11-18T12:00:00Z',
+      lastSeenAt: '2026-12-10T10:00:00Z',
+    })
+    vi.spyOn(SubsonicClient.prototype, 'folders').mockResolvedValue([{ id: 7, name: 'Library' }])
+    vi.spyOn(SubsonicClient.prototype, 'browse').mockResolvedValue({ songs: [], albums: [], artists: [] })
+    vi.spyOn(SubsonicClient.prototype, 'starred').mockResolvedValue({ songs: [], albums: [], artists: [] })
+    vi.spyOn(SubsonicClient.prototype, 'playlists').mockResolvedValue([])
+    vi.spyOn(SubsonicClient.prototype, 'lyrics').mockResolvedValue([])
+
+    const store = room()
+    await store.start()
+    await store.setListeningMode('solo')
+    expect(store.isSoloMode).toBe(true)
+
+    store.playSoloNow({ id: 'solo-1', title: 'My Solo Track', artist: 'Solo Artist', album: 'Solo Album', duration: 200, musicFolderId: 7 })
+    expect(store.currentTrack?.id).toBe('solo-1')
+    const audio = document.querySelector('audio')!
+    expect(audio.src).toContain('id=solo-1')
+
+    // Incoming room playback update must NOT hijack Solo playback.
+    const nextRoomState = roomSnapshot().playback
+    nextRoomState.revision = 9
+    nextRoomState.status = 'playing'
+    nextRoomState.currentTrack = { id: 'room-next', musicFolderID: 7, title: 'Room Track', artist: 'DJ', album: 'Mix', durationSeconds: 180 }
+    vi.spyOn(GatewayClient.prototype, 'snapshot').mockResolvedValue({ ...roomSnapshot(), playback: nextRoomState })
+    store.handleEvent({ type: 'playback', roomID: store.roomID, serverTime: '', payload: nextRoomState })
+    expect(store.roomPlayback?.currentTrack?.id).toBe('room-next')
+    expect(store.currentTrack?.id).toBe('solo-1')
+    expect(audio.src).toContain('id=solo-1')
+
+    // Switching back to together restores room playback audio.
+    await store.setListeningMode('together')
+    expect(store.isSoloMode).toBe(false)
+    expect(store.currentTrack?.id).toBe('room-next')
+    expect(audio.src).toContain('id=room-next')
+  })
+
+  it('supports starting solo from lobby and sending current track + chat card to a together room', async () => {
+    localStorage.setItem('username', 'listener')
+    localStorage.setItem('subsonic-salt', 'abcdef')
+    localStorage.setItem('subsonic-token', '0123456789abcdef0123456789abcdef')
+    const singleRoom = roomSnapshot().room
+    vi.spyOn(GatewayClient.prototype, 'exchange').mockResolvedValue(gatewaySession())
+    vi.spyOn(GatewayClient.prototype, 'rooms').mockResolvedValue({ rooms: [singleRoom] })
+    const joinSpy = vi.spyOn(GatewayClient.prototype, 'join').mockResolvedValue({ room: singleRoom })
+    const addTrackSpy = vi.spyOn(GatewayClient.prototype, 'addTrack').mockResolvedValue({
+      entry: {
+        queueID: 'q-1',
+        position: 0,
+        track: { id: 'solo-2', musicFolderID: 7, title: 'Push Track', artist: 'Push Artist', album: 'Push Album', durationSeconds: 190 },
+        contributorUsername: 'listener',
+        contributorDisplayName: 'Listener',
+        createdAt: new Date().toISOString(),
+      },
+      queue: [],
+    })
+    const chatSpy = vi.spyOn(GatewayClient.prototype, 'sendMessage').mockResolvedValue(chatMessage({ messageID: 'msg-push' }))
+    vi.spyOn(SubsonicClient.prototype, 'folders').mockResolvedValue([{ id: 7, name: 'Library' }])
+    vi.spyOn(SubsonicClient.prototype, 'browse').mockResolvedValue({ songs: [], albums: [], artists: [] })
+    vi.spyOn(SubsonicClient.prototype, 'starred').mockResolvedValue({ songs: [], albums: [], artists: [] })
+    vi.spyOn(SubsonicClient.prototype, 'playlists').mockResolvedValue([])
+    vi.spyOn(SubsonicClient.prototype, 'lyrics').mockResolvedValue([])
+
+    const store = useRoomStore()
+    store.configure({ gatewayPrefix: '/music-room', roomID: '', invitation: '', lobby: true })
+    await store.startSoloFromLobby()
+    expect(store.phase).toBe('ready')
+    expect(store.soloOnlySession).toBe(true)
+    expect(store.isSoloMode).toBe(true)
+
+    const ok = await store.sendToTogether(
+      { kind: 'track', song: { id: 'solo-2', title: 'Push Track', artist: 'Push Artist', album: 'Push Album', duration: 190, musicFolderId: 7 } },
+      { comment: 'Recommend this!', alsoChat: true },
+    )
+    expect(ok).toBe(true)
+    expect(joinSpy).toHaveBeenCalledWith(singleRoom.roomID)
+    expect(addTrackSpy).toHaveBeenCalledWith(singleRoom.roomID, expect.objectContaining({ id: 'solo-2', title: 'Push Track' }))
+    expect(chatSpy).toHaveBeenCalledWith(singleRoom.roomID, expect.objectContaining({ body: 'Recommend this!' }))
+  })
+
+  it('cycles solo tracks on ended honoring repeat mode and updates member solo presence from events', async () => {
+    localStorage.setItem('username', 'listener')
+    localStorage.setItem('subsonic-salt', 'abcdef')
+    localStorage.setItem('subsonic-token', '0123456789abcdef0123456789abcdef')
+    vi.spyOn(GatewayClient.prototype, 'exchange').mockResolvedValue(gatewaySession())
+    vi.spyOn(GatewayClient.prototype, 'join').mockResolvedValue({ room: roomSnapshot().room })
+    vi.spyOn(GatewayClient.prototype, 'snapshot').mockResolvedValue(roomSnapshot())
+    vi.spyOn(GatewayClient.prototype, 'websocketTicket').mockResolvedValue({ webSocketURL: 'ws://localhost/socket', expiresAt: '' })
+    vi.spyOn(GatewayClient.prototype, 'updatePresence').mockResolvedValue({
+      roomID: roomSnapshot().room.roomID,
+      username: 'listener',
+      displayName: 'Listener',
+      role: 'member',
+      active: true,
+      online: true,
+      joinedAt: '2026-11-18T12:00:00Z',
+      lastSeenAt: '2026-12-10T10:00:00Z',
+    })
+    vi.spyOn(SubsonicClient.prototype, 'folders').mockResolvedValue([{ id: 7, name: 'Library' }])
+    vi.spyOn(SubsonicClient.prototype, 'browse').mockResolvedValue({ songs: [], albums: [], artists: [] })
+    vi.spyOn(SubsonicClient.prototype, 'starred').mockResolvedValue({ songs: [], albums: [], artists: [] })
+    vi.spyOn(SubsonicClient.prototype, 'playlists').mockResolvedValue([])
+    vi.spyOn(SubsonicClient.prototype, 'lyrics').mockResolvedValue([])
+
+    const store = room()
+    await store.start()
+    store.snapshot = {
+      ...store.snapshot!,
+      members: [
+        { username: 'alice', displayName: 'Alice', role: 'member', active: true, online: true, joinedAt: '', lastSeenAt: '' },
+      ],
+    }
+
+    store.handleEvent({
+      type: 'presence',
+      roomID: store.roomID,
+      serverTime: '',
+      payload: {
+        onlineUsernames: ['alice'],
+        onlineCount: 1,
+        listening: {
+          alice: {
+            mode: 'solo',
+            status: 'playing',
+            soloTrack: { id: 'alice-track', musicFolderID: 7, albumID: 'alb-a', artistID: 'art-a', title: 'Alice Song', artist: 'Alice Artist', album: 'Alice Album', durationSeconds: 210 },
+          },
+        },
+      },
+    })
+    expect(store.members[0].listeningMode).toBe('solo')
+    expect(store.members[0].soloTrack?.title).toBe('Alice Song')
+
+    // Solo ended repeat test
+    await store.setListeningMode('solo')
+    store.playSoloNow({ id: 't1', title: 'Track 1', duration: 100, musicFolderId: 7 })
+    await store.addSong({ id: 't2', title: 'Track 2', duration: 120, musicFolderId: 7 })
+    const audio = document.querySelector('audio')!
+    store.soloRepeatMode = 'one'
+    audio.dispatchEvent(new Event('ended'))
+    expect(store.currentTrack?.id).toBe('t1')
+
+    store.soloRepeatMode = 'all'
+    audio.dispatchEvent(new Event('ended'))
+    expect(store.currentTrack?.id).toBe('t2')
+    expect(store.queue.some(entry => entry.track.id === 't1')).toBe(true)
+
+    // Act on member's solo track while in Solo mode plays it locally
+    await store.actOnMemberTrack(store.members[0].soloTrack!, 'solo')
+    expect(store.currentTrack?.id).toBe('alice-track')
+  })
+})

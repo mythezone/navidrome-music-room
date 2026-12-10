@@ -34,8 +34,15 @@ function end(): void {
 </script>
 <template>
   <section class="work-panel" aria-labelledby="queue-title">
-    <header class="panel-heading"><h2 id="queue-title">{{ t('queue') }}</h2><span class="count-pill">{{ t('quota', { count: store.queueRemaining }) }}</span></header>
-    <div class="toolbar"><button v-if="store.canManage" class="secondary-button compact" :disabled="store.queue.length < 3 || store.busy" @click="store.shuffleQueue"><i aria-hidden="true" class="mdi mdi-shuffle" />{{ t('shuffle') }}</button><button class="secondary-button compact" :disabled="!store.queueRemaining || store.busy" @click="store.randomFillQueue()"><i aria-hidden="true" class="mdi mdi-dice-multiple-outline" />{{ t('randomFill') }}</button></div>
+    <header class="panel-heading">
+      <h2 id="queue-title">{{ t('queue') }}</h2>
+      <span v-if="!store.isSoloMode" class="count-pill">{{ t('quota', { count: store.queueRemaining }) }}</span>
+      <span v-else class="count-pill">{{ t('modeSolo') }} · {{ store.queue.length }}</span>
+    </header>
+    <div class="toolbar">
+      <button v-if="store.canManage || store.isSoloMode" class="secondary-button compact" :disabled="store.queue.length < (store.isSoloMode ? 2 : 3) || store.busy" @click="store.shuffleQueue"><i aria-hidden="true" class="mdi mdi-shuffle" />{{ t('shuffle') }}</button>
+      <button class="secondary-button compact" :disabled="!store.queueRemaining || store.busy" @click="store.randomFillQueue()"><i aria-hidden="true" class="mdi mdi-dice-multiple-outline" />{{ t('randomFill') }}</button>
+    </div>
     <div v-if="store.queue.length" ref="list" class="track-list room-track-list" data-testid="queue-list" @pointermove="move" @pointerup="end" @pointercancel="cancel" @lostpointercapture="cancel">
       <article v-for="(entry, index) in store.queue" :key="entry.queueID" :data-queue-id="entry.queueID" :class="['track-row', 'queue-row', { 'drag-target': draggingID && targetID === entry.queueID }]">
         <button v-if="store.canReorderQueue" class="icon-button drag-handle" :aria-label="t('reorder')" @pointerdown="start($event, entry.queueID)" @keydown.up.prevent="store.moveQueue(index, -1)" @keydown.down.prevent="store.moveQueue(index, 1)"><i aria-hidden="true" class="mdi mdi-drag-vertical" /></button><span v-else class="track-index">{{ index + 1 }}</span>
@@ -43,8 +50,10 @@ function end(): void {
         <div class="track-main"><strong>{{ entry.track.title }}</strong><TrackLinks :artist="entry.track.artist" :artist-id="entry.track.artistID" :album="entry.track.album" :album-id="entry.track.albumID" /><small>{{ t('requestedBy', { name: entry.contributorDisplayName || entry.contributorUsername }) }}</small></div>
         <time>{{ formatDuration(entry.track.durationSeconds) }}</time>
         <div class="row-actions"><TrackActions :song="store.toSong(entry.track)" />
+          <button v-if="store.isSoloMode" class="icon-button" :aria-label="t('playSolo')" :title="t('playSolo')" @click="store.playSoloNow(store.toSong(entry.track))"><i aria-hidden="true" class="mdi mdi-play-circle-outline" /></button>
+          <button v-if="store.isSoloMode" class="icon-button" :disabled="store.busy" :aria-label="t('sendToTogether')" :title="t('sendToTogether')" @click="store.sendToTogether({ kind: 'track', song: store.toSong(entry.track) })"><i aria-hidden="true" class="mdi mdi-send-check-outline" /></button>
           <template v-if="store.canReorderQueue"><button class="icon-button" :disabled="index === 0" :aria-label="t('top')" :title="t('top')" @click="store.topQueue(entry)"><i aria-hidden="true" class="mdi mdi-format-vertical-align-top" /></button><button class="icon-button" :disabled="index === 0" :aria-label="t('moveUp')" @click="store.moveQueue(index, -1)"><i aria-hidden="true" class="mdi mdi-chevron-up" /></button><button class="icon-button" :disabled="index === store.queue.length - 1" :aria-label="t('moveDown')" @click="store.moveQueue(index, 1)"><i aria-hidden="true" class="mdi mdi-chevron-down" /></button></template>
-          <button v-if="store.canManage || store.sameUser(entry.contributorUsername)" class="icon-button danger" :aria-label="t('remove')" @click="store.removeQueue(entry)"><i aria-hidden="true" class="mdi mdi-close" /></button>
+          <button v-if="store.isSoloMode || store.canManage || store.sameUser(entry.contributorUsername)" class="icon-button danger" :aria-label="t('remove')" @click="store.removeQueue(entry)"><i aria-hidden="true" class="mdi mdi-close" /></button>
         </div>
       </article>
     </div>

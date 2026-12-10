@@ -7,11 +7,13 @@ import ChatPanel from './components/ChatPanel.vue'
 import NowPlaying from './components/NowPlaying.vue'
 import QueuePanel from './components/QueuePanel.vue'
 import RoomHeader from './components/RoomHeader.vue'
+import RoomLobby from './components/RoomLobby.vue'
 import RoomLogin from './components/RoomLogin.vue'
 import ShareDialog from './components/ShareDialog.vue'
 import LanguageSelector from './components/LanguageSelector.vue'
 import RoomInfoDialog from './components/RoomInfoDialog.vue'
 import MemberProfileDialog from './components/MemberProfileDialog.vue'
+import SendToTogetherDialog from './components/SendToTogetherDialog.vue'
 import { routeContext } from './lib/location'
 import { clamp } from './lib/sync'
 import { useI18n } from './lib/i18n'
@@ -24,11 +26,14 @@ const content = ref<HTMLElement>()
 const split = ref(40)
 try { const saved = Number(localStorage.getItem('nmr:split:v1')); if (saved) split.value = clamp(saved, 28, 60) } catch { /* Use the default layout. */ }
 const dragging = ref(false)
-const tabs = computed(() => [
-  { value: 'playing' as const, icon: 'mdi-disc-player' }, { value: 'queue' as const, icon: 'mdi-playlist-music' },
-  { value: 'history' as const, icon: 'mdi-history' }, { value: 'catalog' as const, icon: 'mdi-magnify' },
-  { value: 'favorites' as const, icon: 'mdi-heart-outline' }, { value: 'chat' as const, icon: 'mdi-message-text-outline' },
-])
+const tabs = computed(() => {
+  const all = [
+    { value: 'playing' as const, icon: 'mdi-disc-player' }, { value: 'queue' as const, icon: 'mdi-playlist-music' },
+    { value: 'history' as const, icon: 'mdi-history' }, { value: 'catalog' as const, icon: 'mdi-magnify' },
+    { value: 'favorites' as const, icon: 'mdi-heart-outline' }, { value: 'chat' as const, icon: 'mdi-message-text-outline' },
+  ]
+  return store.soloOnlySession ? all.filter((item) => item.value !== 'chat') : all
+})
 watchEffect(() => {
   document.title = `${store.room?.name ? `${store.room.name} · ` : ''}${t('appTitle')} · Navidrome`
   document.documentElement.lang = locale.value
@@ -75,6 +80,7 @@ onBeforeUnmount(() => {
 
 <template>
   <RoomLogin v-if="store.phase === 'login'" />
+  <RoomLobby v-else-if="store.phase === 'lobby'" />
   <main v-else-if="store.phase === 'error'" class="state-shell">
     <div class="state-card error-state">
       <LanguageSelector />
@@ -106,11 +112,12 @@ onBeforeUnmount(() => {
         <ChatPanel v-else-if="store.activeTab === 'chat'" />
       </section>
     </main>
-    <nav v-if="!store.immersive" class="mobile-tabs" :aria-label="t('appTitle')">
+    <nav v-if="!store.immersive" class="mobile-tabs" :style="{ gridTemplateColumns: `repeat(${tabs.length}, minmax(0, 1fr))` }" :aria-label="t('appTitle')">
       <button v-for="tab in tabs" :key="tab.value" :class="{ active: store.activeTab === tab.value }" :aria-pressed="store.activeTab === tab.value" @click="store.activeTab = tab.value"><span class="nav-icon"><i aria-hidden="true" :class="`mdi ${tab.icon}`" /><span v-if="tab.value === 'chat' && store.unreadChatCount" class="unread-badge">{{ store.unreadChatCount }}</span></span><span>{{ t(tab.value) }}</span></button>
     </nav>
     <ShareDialog :open="shareOpen" @close="shareOpen = false" />
     <RoomInfoDialog />
     <MemberProfileDialog />
+    <SendToTogetherDialog />
   </div>
 </template>

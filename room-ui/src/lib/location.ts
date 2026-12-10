@@ -8,12 +8,24 @@ const saltPattern = /^[a-f\d]{6,64}$/i
 export function routeContext(
   pathname = window.location.pathname,
   hash = window.location.hash,
-): { gatewayPrefix: string; roomID: string; invitation: string } {
+): { gatewayPrefix: string; roomID: string; invitation: string; lobby?: boolean } {
   const match = pathname.match(/^(.*)\/join\/([a-f\d]{32})(?:\/.*)?$/i)
+  if (match) {
+    return {
+      gatewayPrefix: match[1]?.replace(/\/$/, '') || '',
+      roomID: match[2] || '',
+      invitation: invitationFromHash(hash),
+    }
+  }
+  if (/\/join(?:\/|$)/i.test(pathname)) {
+    return { gatewayPrefix: '', roomID: '', invitation: '' }
+  }
+  const cleanPrefix = pathname.replace(/\/+$/, '')
   return {
-    gatewayPrefix: match?.[1]?.replace(/\/$/, '') || '',
-    roomID: match?.[2] || '',
+    gatewayPrefix: cleanPrefix === '/' ? '' : cleanPrefix,
+    roomID: '',
     invitation: invitationFromHash(hash),
+    lobby: true,
   }
 }
 

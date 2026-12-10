@@ -65,6 +65,7 @@ type subsonicSong struct {
 	ID       string  `json:"id"`
 	Title    string  `json:"title"`
 	Artist   string  `json:"artist"`
+	ArtistID string  `json:"artistId"`
 	Album    string  `json:"album"`
 	AlbumID  string  `json:"albumId"`
 	CoverArt string  `json:"coverArt"`
@@ -109,10 +110,15 @@ func (c *NavidromeClient) ValidateTrack(ctx context.Context, proof domain.AuthPr
 	if response.Song == nil || response.Song.ID != requested.ID {
 		return domain.NavidromeTrackRef{}, domain.NewError(404, "track_not_found", "Track is not available to this Navidrome user")
 	}
+	artistID := response.Song.ArtistID
+	if artistID == "" {
+		artistID = requested.ArtistID
+	}
 	return domain.NavidromeTrackRef{
 		ID:              response.Song.ID,
 		MusicFolderID:   requested.MusicFolderID,
 		AlbumID:         response.Song.AlbumID,
+		ArtistID:        artistID,
 		Title:           response.Song.Title,
 		Artist:          response.Song.Artist,
 		Album:           response.Song.Album,

@@ -1,7 +1,10 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
+	"os"
+	"slices"
 	"testing"
 
 	"github.com/navidrome/navidrome/plugins/pdk/go/host"
@@ -85,4 +88,27 @@ func TestUpdateNotificationPropagatesPersistenceErrors(t *testing.T) {
 		t.Fatal("KV error swallowed")
 	}
 	host.KVStoreMock.AssertExpectations(t)
+}
+
+func TestManifestAllowsLocalAndPrivateDockerBridgeCIDRs(t *testing.T) {
+	raw, err := os.ReadFile("manifest.json")
+	if err != nil {
+		t.Fatalf("read manifest.json: %v", err)
+	}
+	var manifest struct {
+		Permissions struct {
+			HTTP struct {
+				RequiredHosts []string `json:"requiredHosts"`
+			} `json:"http"`
+		} `json:"permissions"`
+	}
+	if err := json.Unmarshal(raw, &manifest); err != nil {
+		t.Fatalf("unmarshal manifest.json: %v", err)
+	}
+	hosts := manifest.Permissions.HTTP.RequiredHosts
+	for _, want := range []string{"music-room-gateway", "localhost", "127.0.0.1", "::1", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"} {
+		if !slices.Contains(hosts, want) {
+			t.Fatalf("manifest requiredHosts missing %q (got %v)", want, hosts)
+		}
+	}
 }

@@ -6,7 +6,10 @@ import { useI18n } from '../lib/i18n'
 import type { Member, Period, RoomRankings, RoomStatistics, RoomWish, WishPayload, ChatReference, MediaStat } from '../types'
 const store = useRoomStore()
 const { t, errorText } = useI18n()
-const tab = ref('members')
+const tab = computed({
+  get: () => store.infoTab,
+  set: (value: 'members' | 'statistics' | 'wishes') => { store.infoTab = value },
+})
 const period = ref<Period>('week')
 const periods: Period[] = ['day', 'week', 'month', 'year', 'all']
 const loading = ref(false)
@@ -83,9 +86,60 @@ function deleteWish(id: string): void { if (window.confirm(t('confirmDelete'))) 
 </script>
 <template>
   <RoomDialog :open="store.infoOpen" :title="store.room?.name || t('appTitle')" wide @close="store.infoOpen = false">
-    <nav class="segmented wrap" :aria-label="t('appTitle')"><button v-for="item in ['members', 'statistics', 'wishes']" :key="item" :class="{ active: tab === item }" :aria-pressed="tab === item" @click="tab = item">{{ t(item) }}</button></nav>
+    <nav class="segmented wrap" :aria-label="t('appTitle')"><button v-for="item in (['members', 'statistics', 'wishes'] as const)" :key="item" :class="{ active: tab === item }" :aria-pressed="tab === item" @click="tab = item">{{ t(item) }}</button></nav>
     <template v-if="tab === 'members'">
-      <section v-for="online in [true, false]" :key="String(online)"><h3>{{ t(online ? 'online' : 'offline') }} · {{ store.members.filter(member => member.online === online).length }}</h3><ul class="member-list"><li v-for="member in store.members.filter(item => item.online === online)" :key="member.username"><button class="member-summary" @click="store.profileUsername = member.username"><span :class="['member-dot', { offline: !member.online }]" /><span class="user-avatar">{{ (member.displayName || member.username).slice(0, 1) }}</span><span>{{ member.displayName || member.username }}<small>@{{ member.username }}</small></span><span class="role-badge">{{ t(member.role) }}</span></button><button v-if="store.canManage && member.role !== 'owner' && !store.sameUser(member.username)" class="icon-button danger" :aria-label="t('remove')" @click="remove(member)"><i aria-hidden="true" class="mdi mdi-account-remove-outline" /></button></li></ul></section>
+      <section v-for="online in [true, false]" :key="String(online)">
+        <h3>{{ t(online ? 'online' : 'offline') }} · {{ store.members.filter(member => member.online === online).length }}</h3>
+        <ul class="member-list">
+          <li v-for="member in store.members.filter(item => item.online === online)" :key="member.username" class="member-list-item">
+            <div class="member-row-main">
+              <button class="member-summary" @click="store.profileUsername = member.username">
+                <span :class="['member-dot', { offline: !member.online }]" />
+                <span class="user-avatar">{{ (member.displayName || member.username).slice(0, 1) }}</span>
+                <span>
+                  {{ member.displayName || member.username }}
+                  <small>@{{ member.username }}</small>
+                </span>
+                <span v-if="member.online" :class="['listening-chip', member.listeningMode === 'solo' ? 'listening-chip--solo' : 'listening-chip--together']">
+                  <i aria-hidden="true" :class="['mdi', member.listeningMode === 'solo' ? 'mdi-headphones' : 'mdi-account-music-outline']" />
+                  {{ t(member.listeningMode === 'solo' ? 'listeningSoloBadge' : 'listeningTogetherBadge') }}
+                </span>
+                <span class="role-badge">{{ t(member.role) }}</span>
+              </button>
+              <button v-if="store.canManage && member.role !== 'owner' && !store.sameUser(member.username)" class="icon-button danger" :aria-label="t('remove')" @click="remove(member)"><i aria-hidden="true" class="mdi mdi-account-remove-outline" /></button>
+            </div>
+            <div v-if="member.online && member.listeningMode === 'solo' && member.soloTrack" class="member-solo-card" data-testid="member-solo-card">
+              <img v-if="member.soloTrack.coverArtID" :src="store.coverURL(member.soloTrack.coverArtID, 96)" alt="" />
+              <span v-else class="mini-art mini-art--xs"><i aria-hidden="true" class="mdi mdi-music-note" /></span>
+              <div class="member-solo-card__meta">
+                <button type="button" class="text-link member-solo-card__title" @click="store.actOnMemberTrack(member.soloTrack)">
+                  <i aria-hidden="true" :class="['mdi', member.listeningStatus === 'paused' ? 'mdi-pause-circle-outline' : 'mdi-play-circle-outline']" />
+                  {{ member.soloTrack.title }}
+                </button>
+                <small class="member-solo-card__links">
+                  <button type="button" class="catalog-metadata-link" @click="store.navigateArtist(member.soloTrack.artist, member.soloTrack.artistID)">
+                    {{ member.soloTrack.artist }}
+                  </button>
+                  <template v-if="member.soloTrack.album">
+                    ·
+                    <button type="button" class="catalog-metadata-link" @click="store.navigateAlbum(member.soloTrack.album, member.soloTrack.albumID)">
+                      {{ member.soloTrack.album }}
+                    </button>
+                  </template>
+                </small>
+              </div>
+              <div class="member-solo-card__actions">
+                <button type="button" class="secondary-button compact" :aria-label="t('playSameSolo')" :title="t('playSameSolo')" @click="store.actOnMemberTrack(member.soloTrack, 'solo')">
+                  <i aria-hidden="true" class="mdi mdi-headphones" />
+                </button>
+                <button type="button" class="secondary-button compact" :disabled="store.busy" :aria-label="t('queueSameToRoom')" :title="t('queueSameToRoom')" @click="store.actOnMemberTrack(member.soloTrack, 'room')">
+                  <i aria-hidden="true" class="mdi mdi-plus" />
+                </button>
+              </div>
+            </div>
+          </li>
+        </ul>
+      </section>
     </template>
     <template v-else-if="tab === 'statistics'">
       <nav class="segmented wrap" :aria-label="t('statistics')"><button v-for="item in periods" :key="item" :class="{ active: period === item }" @click="period = item">{{ t(item) }}</button></nav>

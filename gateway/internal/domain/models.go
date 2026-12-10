@@ -80,14 +80,24 @@ type Room struct {
 }
 
 type Member struct {
-	RoomID      string    `json:"roomID,omitempty"`
-	Username    string    `json:"username"`
-	DisplayName string    `json:"displayName"`
-	Role        string    `json:"role"`
-	Active      bool      `json:"active"`
-	Online      bool      `json:"online"`
-	JoinedAt    time.Time `json:"joinedAt"`
-	LastSeenAt  time.Time `json:"lastSeenAt"`
+	RoomID          string             `json:"roomID,omitempty"`
+	Username        string             `json:"username"`
+	DisplayName     string             `json:"displayName"`
+	Role            string             `json:"role"`
+	Active          bool               `json:"active"`
+	Online          bool               `json:"online"`
+	ListeningMode   string             `json:"listeningMode,omitempty"`
+	ListeningStatus string             `json:"listeningStatus,omitempty"`
+	SoloTrack       *NavidromeTrackRef `json:"soloTrack,omitempty"`
+	JoinedAt        time.Time          `json:"joinedAt"`
+	LastSeenAt      time.Time          `json:"lastSeenAt"`
+}
+
+type MemberListeningState struct {
+	Mode      string             `json:"mode"`
+	Status    string             `json:"status,omitempty"`
+	SoloTrack *NavidromeTrackRef `json:"soloTrack,omitempty"`
+	UpdatedAt time.Time          `json:"updatedAt"`
 }
 
 type Invite struct {
@@ -109,6 +119,7 @@ type NavidromeTrackRef struct {
 	ID              string  `json:"id"`
 	MusicFolderID   int     `json:"musicFolderID"`
 	AlbumID         string  `json:"albumID,omitempty"`
+	ArtistID        string  `json:"artistID,omitempty"`
 	Title           string  `json:"title"`
 	Artist          string  `json:"artist"`
 	Album           string  `json:"album"`

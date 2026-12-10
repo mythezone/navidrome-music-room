@@ -14,33 +14,83 @@ import type {
   GatewayEvent,
   GatewaySession,
   HistoryEntry,
+  ListeningMode,
   LyricLine,
   Member,
+  MemberListeningState,
   NavidromeProof,
   PlaybackState,
   QueueEntry,
   Room,
   RoomSnapshot,
+  SoloRepeatMode,
   SubsonicAlbum,
   SubsonicArtist,
   SubsonicPlaylist,
   SubsonicSong,
 } from '../types'
 
-type Phase = 'booting' | 'login' | 'joining' | 'ready' | 'error'
+type Phase = 'booting' | 'login' | 'lobby' | 'joining' | 'ready' | 'error'
 type RoomTab = 'playing' | 'queue' | 'history' | 'catalog' | 'favorites' | 'chat'
-type CatalogSection = 'songs' | 'albums' | 'artists'
+type CatalogSection = 'albums' | 'songs' | 'artists' | 'playlists' | 'favorites'
+type SmartMixKind = 'recent' | 'frequent' | 'random'
 
 const emptyCatalog = (): CatalogResults => ({ songs: [], albums: [], artists: [] })
 
+const lyricOffsetStorageKey = 'nmr:lyric-offset:v1'
+function readLyricOffsets(): Record<string, number> {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(lyricOffsetStorageKey) || '{}')
+    return parsed && typeof parsed === 'object' ? parsed as Record<string, number> : {}
+  } catch { return {} }
+}
+function readTrackLyricOffset(trackID: string): number {
+  if (!trackID) return 0
+  const val = Number(readLyricOffsets()[trackID])
+  return Number.isFinite(val) ? clamp(val, -15, 15) : 0
+}
+function persistTrackLyricOffset(trackID: string, offset: number): void {
+  if (!trackID) return
+  try {
+    const map = readLyricOffsets()
+    if (Math.abs(offset) < 0.01) delete map[trackID]
+    else map[trackID] = Math.round(offset * 10) / 10
+    const keys = Object.keys(map)
+    if (keys.length > 200) {
+      for (const oldKey of keys.slice(0, keys.length - 200)) delete map[oldKey]
+    }
+    localStorage.setItem(lyricOffsetStorageKey, JSON.stringify(map))
+  } catch { /* Storage can be unavailable. */ }
+}
+
 export const useRoomStore = defineStore('room', () => {
   const phase = ref<Phase>('booting')
+  const lobbyMode = ref(false)
+  const availableRooms = ref<Room[]>([])
   const roomID = ref('')
   const gatewayPrefix = ref('')
   const invitation = ref('')
+  const listeningMode = ref<ListeningMode>('together')
+  const isSoloMode = computed(() => listeningMode.value === 'solo')
+  const soloOnlySession = ref(false)
+  const soloRepeatMode = ref<SoloRepeatMode>('all')
   const proof = shallowRef<NavidromeProof | null>(null)
   const session = shallowRef<GatewaySession | null>(null)
   const snapshot = shallowRef<RoomSnapshot | null>(null)
+  const soloPlayback = ref<PlaybackState>({
+    revision: 0,
+    serverTime: new Date().toISOString(),
+    status: 'stopped',
+    pausedForEmpty: false,
+    positionSeconds: 0,
+  })
+  const soloQueue = ref<QueueEntry[]>([])
+  const soloHistory = ref<HistoryEntry[]>([])
+  type SendTogetherTarget =
+    | { kind: 'track'; song: SubsonicSong }
+    | { kind: 'album'; album: SubsonicAlbum }
+    | { kind: 'playlist'; playlist: SubsonicPlaylist }
+  const sendDialogTarget = shallowRef<SendTogetherTarget | null>(null)
   const activeTab = ref<RoomTab>('playing')
   const connected = ref(false)
   const reconnecting = ref(false)
@@ -59,13 +109,48 @@ export const useRoomStore = defineStore('room', () => {
   const audioFailed = ref(false)
   const audioError = computed(() => audioFailed.value ? errorText('track_not_found') : '')
   const lyrics = ref<LyricLine[]>([])
+  const lyricOffset = ref(0)
+  const lyricSynced = computed(() => lyrics.value.some((line) => line.time > 0))
 
   const folderID = ref(0)
   const folders = ref<Array<{ id: number; name: string }>>([])
   const catalog = shallowRef<CatalogResults>(emptyCatalog())
-  const catalogMode = ref<'browse' | 'search' | 'album' | 'artist'>('browse')
-  const catalogSection = ref<CatalogSection>('songs')
-  const catalogTitle = computed(() => selectedAlbum.value?.name || selectedArtist.value?.name || (catalogMode.value === 'search' ? t('searchResults', { query: catalogQuery.value.trim() }) : t('catalog')))
+  const catalogMode = ref<'browse' | 'search' | 'album' | 'artist' | 'playlist' | 'mix'>('browse')
+  const catalogSection = ref<CatalogSection>('albums')
+  const totalSongCount = ref(0)
+  const allAlbums = shallowRef<SubsonicAlbum[]>([])
+  const allAlbumsLoading = ref(false)
+  const allArtists = shallowRef<SubsonicArtist[]>([])
+  const songPageItems = shallowRef<SubsonicSong[]>([])
+  const songPageNumber = ref(1)
+  const songPageLoading = ref(false)
+  const albumPopover = shallowRef<SubsonicAlbum | null>(null)
+  const albumPopoverLoading = ref(false)
+  const catalogPlaylist = shallowRef<SubsonicPlaylist | null>(null)
+  const smartMixKind = ref<SmartMixKind | null>(null)
+  const smartMixAlbums = shallowRef<SubsonicAlbum[]>([])
+  const smartMixSongs = shallowRef<SubsonicSong[]>([])
+  const artistCoverMap = computed(() => {
+    const map = new Map<string, string>()
+    const source = allAlbums.value.length ? allAlbums.value : catalog.value.albums
+    for (const album of source) {
+      if (!album.coverArt) continue
+      if (album.artistId && !map.has(`id:${album.artistId}`)) map.set(`id:${album.artistId}`, album.coverArt)
+      const nameKey = (album.artist || '').trim().toLowerCase()
+      if (nameKey && !map.has(`name:${nameKey}`)) map.set(`name:${nameKey}`, album.coverArt)
+    }
+    return map
+  })
+  const catalogTitle = computed(() => {
+    if (selectedAlbum.value?.name) return selectedAlbum.value.name
+    if (catalogPlaylist.value?.name) return catalogPlaylist.value.name
+    if (selectedArtist.value?.name) return selectedArtist.value.name
+    if (catalogMode.value === 'mix' && smartMixKind.value) {
+      const key = smartMixKind.value === 'recent' ? 'mixRecent' : smartMixKind.value === 'frequent' ? 'mixFrequent' : 'mixRandom'
+      return t(key)
+    }
+    return catalogMode.value === 'search' ? t('searchResults', { query: catalogQuery.value.trim() }) : t('catalog')
+  })
   const catalogQuery = ref('')
   const catalogLoading = ref(false)
   const catalogFailure = shallowRef<unknown>(null)
@@ -94,30 +179,43 @@ export const useRoomStore = defineStore('room', () => {
   let loadedTrackID = ''
   let pendingSeek: number | null = null
   let serverClockOffsetMs = 0
+  let lastPresenceSignature = ''
 
   const room = computed<Room | null>(() => snapshot.value?.room || null)
   const self = computed<Member | null>(() => snapshot.value?.self || null)
-  const playback = computed<PlaybackState | null>(() => snapshot.value?.playback || null)
-  const queue = computed<QueueEntry[]>(() => snapshot.value?.queue || [])
-  const history = computed<HistoryEntry[]>(() => snapshot.value?.history || [])
+  const roomPlayback = computed<PlaybackState | null>(() => snapshot.value?.playback || null)
+  const playback = computed<PlaybackState | null>(() => isSoloMode.value ? soloPlayback.value : roomPlayback.value)
+  const queue = computed<QueueEntry[]>(() => isSoloMode.value ? soloQueue.value : (snapshot.value?.queue || []))
+  const history = computed<HistoryEntry[]>(() => isSoloMode.value ? soloHistory.value : (snapshot.value?.history || []))
   const members = computed<Member[]>(() => snapshot.value?.members || [])
   const currentTrack = computed(() => playback.value?.currentTrack)
   const duration = computed(() => Math.max(audioDuration.value, currentTrack.value?.durationSeconds || 0))
-  const canManage = computed(() => snapshot.value?.permissions?.canManage ?? Boolean(
+  const canManage = computed(() => !soloOnlySession.value && (snapshot.value?.permissions?.canManage ?? Boolean(
     session.value?.user.adminRole || self.value?.role === 'owner' || self.value?.role === 'manager' ||
     (room.value && session.value && room.value.ownerUsername.toLowerCase() === session.value.user.username.toLowerCase()),
-  ))
-  const canControl = computed(() => snapshot.value?.permissions?.canControl ?? canManage.value)
-  const canSkip = computed(() => snapshot.value?.permissions?.canSkip ?? Boolean(canManage.value || room.value?.allowMemberSkip ||
-    (currentTrack.value && playback.value?.contributorUsername && sameUser(playback.value.contributorUsername))))
-  const canReorderQueue = computed(() => snapshot.value?.permissions?.canReorderQueue ?? canManage.value)
-  const canFulfillWish = computed(() => snapshot.value?.permissions?.canFulfillWish ?? canManage.value)
+  )))
+  const canControl = computed(() => isSoloMode.value ? true : (snapshot.value?.permissions?.canControl ?? canManage.value))
+  const canSkip = computed(() => isSoloMode.value ? Boolean(currentTrack.value) : (snapshot.value?.permissions?.canSkip ?? Boolean(canManage.value || room.value?.allowMemberSkip ||
+    (currentTrack.value && playback.value?.contributorUsername && sameUser(playback.value.contributorUsername)))))
+  const canReorderQueue = computed(() => isSoloMode.value ? soloQueue.value.length > 1 : (snapshot.value?.permissions?.canReorderQueue ?? canManage.value))
+  const canFulfillWish = computed(() => !soloOnlySession.value && (snapshot.value?.permissions?.canFulfillWish ?? canManage.value))
+  const openRooms = computed(() => availableRooms.value.filter((item) => item.status === 'open'))
+  const roomQueueRemaining = computed(() => {
+    if (!room.value || !session.value) return 0
+    const own = (snapshot.value?.queue || []).filter((entry) => entry.contributorUsername.toLowerCase() === session.value!.user.username.toLowerCase()).length
+    return Math.max(0, room.value.queueLimit - own)
+  })
   const permissions = computed<RoomPermissions>(() => ({ canManage: canManage.value, canControl: canControl.value, canSkip: canSkip.value,
     canReorderQueue: canReorderQueue.value, canFulfillWish: canFulfillWish.value }))
   const updateNotice = ref<UpdateNotice | null>(null)
   const immersive = ref(false)
   const profileUsername = ref('')
   const infoOpen = ref(false)
+  const infoTab = ref<'members' | 'statistics' | 'wishes'>('members')
+  function openInfo(tab: 'members' | 'statistics' | 'wishes' = 'members'): void {
+    infoTab.value = tab
+    infoOpen.value = true
+  }
   const adminURL = computed(() => `${gatewayPrefix.value}/admin/`)
   const messages = ref<ChatMessage[]>([])
   const memberProfiles = ref<Record<string, MemberProfile>>({})
@@ -146,19 +244,26 @@ export const useRoomStore = defineStore('room', () => {
     return Boolean(username && username.toLowerCase() === (self.value?.username || session.value?.user.username || '').toLowerCase())
   }
   watch(chatVisible, visible => { if (visible) unreadChatCount.value = 0 }, { flush: 'sync' })
-  watch([canSkip, canControl], updateMediaSession)
+  watch([canSkip, canControl, isSoloMode], updateMediaSession)
   const onlineCount = computed(() => room.value?.onlineCount || members.value.filter((member) => member.online).length)
   const queueRemaining = computed(() => {
-    if (!room.value || !session.value) return 0
-    const own = queue.value.filter((entry) => entry.contributorUsername.toLowerCase() === session.value!.user.username.toLowerCase()).length
-    return Math.max(0, room.value.queueLimit - own)
+    if (isSoloMode.value) return 999
+    return roomQueueRemaining.value
   })
   const activeLyricIndex = computed(() => {
+    if (!lyrics.value.length) return -1
+    const effective = currentTime.value + lyricOffset.value
     let active = -1
     lyrics.value.forEach((line, index) => {
-      if (line.time <= currentTime.value) active = index
+      if (line.time <= effective) active = index
     })
     return active
+  })
+  const filteredPlaylists = computed(() => {
+    const q = catalogQuery.value.trim().toLowerCase()
+    const list = playlists.value
+    if (!q || catalogMode.value !== 'search') return list
+    return list.filter((item) => item.name.toLowerCase().includes(q) || (item.owner || '').toLowerCase().includes(q))
   })
   const deepLink = computed(() => {
     if (!session.value || !roomID.value) return ''
@@ -171,16 +276,17 @@ export const useRoomStore = defineStore('room', () => {
     return `musicmate://join?${query.toString()}`
   })
 
-  function configure(context: { roomID: string; gatewayPrefix: string; invitation: string }): void {
+  function configure(context: { roomID: string; gatewayPrefix: string; invitation: string; lobby?: boolean }): void {
     roomID.value = context.roomID
     gatewayPrefix.value = context.gatewayPrefix
     invitation.value = context.invitation
+    lobbyMode.value = Boolean(context.lobby)
     gateway = new GatewayClient(context.gatewayPrefix)
     proof.value = readProof()
   }
 
   async function start(): Promise<void> {
-    if (!roomID.value || !gateway) {
+    if (!gateway || (!roomID.value && !lobbyMode.value)) {
       fail(new Error(errorText('room_id_invalid')), 'room_id_invalid')
       return
     }
@@ -215,6 +321,21 @@ export const useRoomStore = defineStore('room', () => {
       subsonic = new SubsonicClient(session.value.navidromeBaseURL, nextProof)
       subsonic.assertSameOrigin()
       scheduleSessionRefresh()
+      if (!roomID.value && lobbyMode.value) {
+        const listed = await gateway.rooms()
+        availableRooms.value = Array.isArray(listed.rooms) ? listed.rooms : []
+        const openRooms = availableRooms.value.filter((item) => item.status === 'open')
+        if (openRooms.length === 1) {
+          roomID.value = openRooms[0].roomID
+          try {
+            const target = `${gatewayPrefix.value}/join/${roomID.value}/`
+            window.history.replaceState(null, '', target)
+          } catch { /* Keep current URL in non-browser tests. */ }
+        } else {
+          phase.value = 'lobby'
+          return
+        }
+      }
       try {
         await gateway.join(roomID.value)
       } catch (cause) {
@@ -223,9 +344,12 @@ export const useRoomStore = defineStore('room', () => {
         await gateway.join(roomID.value)
       }
       if (invitation.value) clearInvitation()
+      soloOnlySession.value = false
+      listeningMode.value = 'together'
       await refreshSnapshot(true)
       await loadFoldersAndCatalog()
       phase.value = 'ready'
+      void refreshAvailableRooms()
       const resource = resourceFromURL(window.location.href)
       if (resource) void openReference(resource)
       connectRealtime()
@@ -234,6 +358,79 @@ export const useRoomStore = defineStore('room', () => {
       const code = cause instanceof GatewayError ? cause.code : cause instanceof Error && 'code' in cause ? String(cause.code) : 'join_failed'
       fail(cause, code, proof.value ? 'error' : 'login')
     }
+  }
+
+  async function refreshAvailableRooms(): Promise<void> {
+    if (!gateway || !session.value) return
+    try {
+      const listed = await gateway.rooms()
+      availableRooms.value = Array.isArray(listed.rooms) ? listed.rooms : []
+    } catch { /* Best-effort lobby listing. */ }
+  }
+
+  async function enterRoom(targetRoomID: string): Promise<void> {
+    if (!targetRoomID || !proof.value) return
+    disconnect()
+    roomID.value = targetRoomID
+    lobbyMode.value = false
+    soloOnlySession.value = false
+    listeningMode.value = 'together'
+    snapshot.value = null
+    messages.value = []
+    wishes.value = []
+    unreadChatCount.value = 0
+    try {
+      window.history.replaceState(null, '', `${gatewayPrefix.value}/join/${targetRoomID}/`)
+    } catch { /* Ignore in non-browser tests. */ }
+    await enterWithProof(proof.value)
+  }
+
+  async function startSoloFromLobby(): Promise<void> {
+    if (!gateway) return
+    if (!proof.value) {
+      phase.value = 'login'
+      return
+    }
+    busy.value = true
+    error.value = ''
+    try {
+      if (!session.value) session.value = await gateway.exchange(proof.value)
+      if (!subsonic) {
+        subsonic = new SubsonicClient(session.value.navidromeBaseURL, proof.value)
+        subsonic.assertSameOrigin()
+      }
+      scheduleSessionRefresh()
+      soloOnlySession.value = true
+      listeningMode.value = 'solo'
+      lobbyMode.value = false
+      roomID.value = ''
+      snapshot.value = null
+      phase.value = 'ready'
+      activeTab.value = 'catalog'
+      await loadFoldersAndCatalog()
+      void refreshAvailableRooms()
+      startClocks()
+    } catch (cause) {
+      const code = cause instanceof GatewayError ? cause.code : 'network'
+      fail(cause, code, 'error')
+    } finally {
+      busy.value = false
+    }
+  }
+
+  async function openLobby(): Promise<void> {
+    disconnect()
+    roomID.value = ''
+    lobbyMode.value = true
+    soloOnlySession.value = false
+    listeningMode.value = 'together'
+    snapshot.value = null
+    immersive.value = false
+    try {
+      window.history.replaceState(null, '', `${gatewayPrefix.value || ''}/`)
+    } catch { /* Ignore in non-browser tests. */ }
+    await refreshAvailableRooms()
+    phase.value = 'lobby'
   }
 
   function fail(cause: unknown, code: string, nextPhase: Phase = 'error'): void {
@@ -282,7 +479,7 @@ export const useRoomStore = defineStore('room', () => {
       previous?.currentTrack?.id !== next.playback.currentTrack?.id ||
       previous?.status !== next.playback.status ||
       (previous !== undefined && previous.revision !== next.playback.revision)
-    applyAudioPlayback(next.playback, forceAudio || stateChanged)
+    if (!isSoloMode.value) applyAudioPlayback(next.playback, forceAudio || stateChanged)
   }
 
   function scheduleSessionRefresh(): void {
@@ -304,28 +501,110 @@ export const useRoomStore = defineStore('room', () => {
   }
 
   async function loadFoldersAndCatalog(): Promise<void> {
-    if (!subsonic || !room.value) return
-    folders.value = (await subsonic.folders()).filter((item) => room.value!.musicFolderIDs.includes(item.id))
-    folderID.value = folders.value[0]?.id || room.value.musicFolderIDs[0] || 0
+    if (!subsonic) return
+    const allFolders = await subsonic.folders()
+    if (room.value) {
+      folders.value = allFolders.filter((item) => room.value!.musicFolderIDs.includes(item.id))
+      folderID.value = folders.value[0]?.id || room.value.musicFolderIDs[0] || 0
+    } else {
+      const allowed = session.value?.user.musicFolderIDs || []
+      folders.value = allowed.length ? allFolders.filter((item) => allowed.includes(item.id)) : allFolders
+      folderID.value = folders.value[0]?.id || allowed[0] || allFolders[0]?.id || 0
+    }
     await Promise.all([browseCatalog(), loadFavorites()])
   }
 
-  async function browseCatalog(): Promise<void> {
+  let fullAlbumLoadGeneration = 0
+
+  async function browseCatalog(preserveSection = false): Promise<void> {
     if (!subsonic || !folderID.value) return
+    const gen = ++fullAlbumLoadGeneration
+    const targetFolder = folderID.value
     catalogLoading.value = true
     catalogFailure.value = null
     try {
-      catalog.value = await subsonic.browse(folderID.value)
+      const [browsed, count, firstSongs] = await Promise.all([
+        subsonic.browse(targetFolder),
+        subsonic.scanCount().catch(() => 0),
+        subsonic.songPage(targetFolder, 0, 24).catch(() => [] as SubsonicSong[]),
+      ])
+      if (gen !== fullAlbumLoadGeneration) return
+      catalog.value = browsed
+      allArtists.value = browsed.artists
+      allAlbums.value = browsed.albums
+      totalSongCount.value = count || browsed.songs.length
+      songPageItems.value = firstSongs.length ? firstSongs : browsed.songs
+      songPageNumber.value = 1
       catalogMode.value = 'browse'
-      catalogSection.value = 'songs'
+      if (!preserveSection) catalogSection.value = 'albums'
       selectedAlbum.value = null
       selectedArtist.value = null
+      catalogPlaylist.value = null
+      smartMixKind.value = null
+      smartMixAlbums.value = []
+      smartMixSongs.value = []
       artistAlbums.value = []
+
+      // Background-hydrate remaining albums beyond the first 500 chunk so all 5,000+ albums are browsable
+      if (browsed.albums.length >= 500 && subsonic) {
+        allAlbumsLoading.value = true
+        void subsonic.allAlbums(targetFolder, 'newest', (batch) => {
+          if (gen === fullAlbumLoadGeneration) allAlbums.value = batch
+        }).catch(() => {
+          /* Keep the initial 500 albums on transient failure. */
+        }).finally(() => {
+          if (gen === fullAlbumLoadGeneration) allAlbumsLoading.value = false
+        })
+      }
     } catch (cause) {
       catalogFailure.value = cause
     } finally {
       catalogLoading.value = false
     }
+  }
+
+  async function loadSongPage(page: number, pageSize = 24): Promise<void> {
+    if (!subsonic || !folderID.value) return
+    const safePage = Math.max(1, Math.floor(page || 1))
+    songPageNumber.value = safePage
+    songPageLoading.value = true
+    try {
+      const items = await subsonic.songPage(folderID.value, (safePage - 1) * pageSize, pageSize)
+      if (songPageNumber.value === safePage) songPageItems.value = items
+    } catch (cause) {
+      failTransient(cause)
+    } finally {
+      songPageLoading.value = false
+    }
+  }
+
+  async function loadRandomLuckySongs(count = 10): Promise<SubsonicSong[]> {
+    if (!subsonic || !folderID.value) return []
+    try {
+      return await subsonic.randomSongs(folderID.value, count)
+    } catch (cause) {
+      failTransient(cause)
+      return []
+    }
+  }
+
+  async function openAlbumPopover(album: SubsonicAlbum): Promise<void> {
+    if (!subsonic) return
+    albumPopover.value = album
+    if (album.song && album.song.length) return
+    albumPopoverLoading.value = true
+    try {
+      const full = await subsonic.album(album.id)
+      if (albumPopover.value?.id === album.id) albumPopover.value = full
+    } catch (cause) {
+      failTransient(cause)
+    } finally {
+      albumPopoverLoading.value = false
+    }
+  }
+
+  function closeAlbumPopover(): void {
+    albumPopover.value = null
   }
 
   async function searchCatalog(): Promise<void> {
@@ -343,10 +622,20 @@ export const useRoomStore = defineStore('room', () => {
       catalogMode.value = 'search'
       selectedAlbum.value = null
       selectedArtist.value = null
+      catalogPlaylist.value = null
+      smartMixKind.value = null
+      smartMixAlbums.value = []
+      smartMixSongs.value = []
       artistAlbums.value = []
-      const currentResults = results[catalogSection.value]
-      if (!currentResults.length) {
-        catalogSection.value = results.songs.length ? 'songs' : results.albums.length ? 'albums' : 'artists'
+      if (catalogSection.value === 'playlists' || catalogSection.value === 'favorites') {
+        if (catalogSection.value === 'playlists' && !filteredPlaylists.value.length) {
+          catalogSection.value = results.albums.length ? 'albums' : results.songs.length ? 'songs' : results.artists.length ? 'artists' : 'playlists'
+        }
+      } else {
+        const currentResults = results[catalogSection.value]
+        if (!currentResults.length) {
+          catalogSection.value = results.albums.length ? 'albums' : results.songs.length ? 'songs' : results.artists.length ? 'artists' : 'playlists'
+        }
       }
     } catch (cause) {
       catalogFailure.value = cause
@@ -362,11 +651,11 @@ export const useRoomStore = defineStore('room', () => {
     catalogFailure.value = null
     catalogLoading.value = true
     try {
-      const fromArtist = catalogMode.value === 'artist' && artistAlbums.value.some(item => item.id === album.id)
-      selectedAlbum.value = await subsonic.album(album.id)
-      if (!fromArtist) { selectedArtist.value = null; artistAlbums.value = [] }
+      const full = await subsonic.album(album.id)
+      selectedAlbum.value = full
+      albumPopover.value = full
       catalogMode.value = 'album'
-      catalogSection.value = 'songs'
+      catalogSection.value = 'albums'
     } catch (cause) {
       catalogFailure.value = cause
     } finally {
@@ -394,9 +683,75 @@ export const useRoomStore = defineStore('room', () => {
     }
   }
 
+  async function openCatalogPlaylist(playlist: SubsonicPlaylist): Promise<void> {
+    if (!subsonic) return
+    activeTab.value = 'catalog'
+    immersive.value = false
+    catalogFailure.value = null
+    catalogLoading.value = true
+    try {
+      catalogPlaylist.value = await subsonic.playlist(playlist.id)
+      selectedAlbum.value = null
+      selectedArtist.value = null
+      smartMixKind.value = null
+      smartMixAlbums.value = []
+      smartMixSongs.value = []
+      artistAlbums.value = []
+      catalogMode.value = 'playlist'
+      catalogSection.value = 'songs'
+    } catch (cause) {
+      catalogFailure.value = cause
+    } finally {
+      catalogLoading.value = false
+    }
+  }
+
+  async function openSmartMix(kind: SmartMixKind): Promise<void> {
+    if (!subsonic || !folderID.value) return
+    activeTab.value = 'catalog'
+    immersive.value = false
+    catalogFailure.value = null
+    catalogLoading.value = true
+    try {
+      selectedAlbum.value = null
+      selectedArtist.value = null
+      catalogPlaylist.value = null
+      artistAlbums.value = []
+      smartMixKind.value = kind
+      catalogMode.value = 'mix'
+      if (kind === 'random') {
+        smartMixSongs.value = await subsonic.randomSongs(folderID.value, 30)
+        smartMixAlbums.value = []
+        catalogSection.value = 'songs'
+      } else {
+        smartMixAlbums.value = await subsonic.albumList(kind, folderID.value, 24)
+        smartMixSongs.value = []
+        catalogSection.value = 'albums'
+      }
+    } catch (cause) {
+      catalogFailure.value = cause
+    } finally {
+      catalogLoading.value = false
+    }
+  }
+
+  async function queueSmartMix(kind: SmartMixKind): Promise<void> {
+    if (!subsonic || !folderID.value || busy.value || !queueRemaining.value) return
+    if (kind === 'random') {
+      await randomFillQueue(Math.min(5, queueRemaining.value))
+      return
+    }
+    try {
+      const albums = await subsonic.albumList(kind, folderID.value, 6)
+      if (albums.length) await addAlbum(albums[0])
+    } catch (cause) {
+      failTransient(cause)
+    }
+  }
+
   function selectCatalogSection(section: CatalogSection): void {
     catalogSection.value = section
-    if (catalogMode.value === 'album' || catalogMode.value === 'artist') returnToCatalog()
+    if (['album', 'artist', 'playlist', 'mix'].includes(catalogMode.value)) returnToCatalog()
   }
 
   function returnToCatalog(): void {
@@ -406,11 +761,17 @@ export const useRoomStore = defineStore('room', () => {
       catalogSection.value = 'albums'
       return
     }
+    const wasPlaylistOrMix = catalogMode.value === 'playlist' || catalogMode.value === 'mix'
     selectedAlbum.value = null
     selectedArtist.value = null
+    catalogPlaylist.value = null
+    smartMixKind.value = null
+    smartMixAlbums.value = []
+    smartMixSongs.value = []
     artistAlbums.value = []
     const query = catalogQuery.value.trim()
     catalogMode.value = query ? 'search' : 'browse'
+    if (wasPlaylistOrMix) catalogSection.value = 'playlists'
   }
 
   async function loadFavorites(): Promise<void> {
@@ -452,7 +813,366 @@ export const useRoomStore = defineStore('room', () => {
     } catch (cause) { failTransient(cause) }
   }
 
+  function makeSoloQueueEntry(song: SubsonicSong): QueueEntry {
+    const track = subsonic?.toTrack(song, song.musicFolderId || folderID.value) || {
+      id: song.id,
+      musicFolderID: song.musicFolderId || folderID.value,
+      albumID: song.albumId,
+      artistID: song.artistId,
+      title: song.title || t('unknownSong'),
+      artist: song.artist || t('unknownArtist'),
+      album: song.album || t('unknownAlbum'),
+      durationSeconds: Number(song.duration || 0),
+      coverArtID: song.coverArt,
+    }
+    return {
+      queueID: `solo-${Date.now()}-${Math.random().toString(16).slice(2)}`,
+      roomID: roomID.value || 'solo',
+      position: soloQueue.value.length,
+      track,
+      contributorUsername: session.value?.user.username || 'self',
+      contributorDisplayName: session.value?.user.displayName || session.value?.user.username || 'Self',
+      createdAt: new Date().toISOString(),
+    }
+  }
+
+  function recordSoloHistory(track: TrackRef | undefined, playedSeconds: number): void {
+    if (!track) return
+    const entry: HistoryEntry = {
+      historyID: `solo-hist-${Date.now()}-${Math.random().toString(16).slice(2)}`,
+      roomID: roomID.value || 'solo',
+      track,
+      contributorUsername: session.value?.user.username || 'self',
+      contributorDisplayName: session.value?.user.displayName || session.value?.user.username || 'Self',
+      startedAt: new Date().toISOString(),
+      finishedAt: new Date().toISOString(),
+      playedSeconds: Math.max(0, playedSeconds || track.durationSeconds || 0),
+    }
+    soloHistory.value = [entry, ...soloHistory.value].slice(0, 100)
+  }
+
+  function advanceSoloTrack(reason: 'ended' | 'next' | 'previous'): void {
+    const prevTrack = soloPlayback.value.currentTrack
+    if (reason === 'ended' && soloRepeatMode.value === 'one' && prevTrack) {
+      isListening.value = true
+      soloPlayback.value = {
+        ...soloPlayback.value,
+        revision: soloPlayback.value.revision + 1,
+        serverTime: new Date().toISOString(),
+        status: 'playing',
+        positionSeconds: 0,
+      }
+      applyAudioPlayback(soloPlayback.value, true)
+      return
+    }
+    if (reason === 'previous') {
+      const prevEntry = soloHistory.value[0]
+      if (!prevEntry) {
+        if (prevTrack) {
+          soloPlayback.value = {
+            ...soloPlayback.value,
+            revision: soloPlayback.value.revision + 1,
+            serverTime: new Date().toISOString(),
+            positionSeconds: 0,
+            status: 'playing',
+          }
+          isListening.value = true
+          applyAudioPlayback(soloPlayback.value, true)
+        }
+        return
+      }
+      soloHistory.value = soloHistory.value.slice(1)
+      if (prevTrack) {
+        soloQueue.value = [makeSoloQueueEntry(toSong(prevTrack)), ...soloQueue.value]
+      }
+      isListening.value = true
+      soloPlayback.value = {
+        revision: soloPlayback.value.revision + 1,
+        serverTime: new Date().toISOString(),
+        status: 'playing',
+        pausedForEmpty: false,
+        positionSeconds: 0,
+        currentTrack: prevEntry.track,
+        nextTrack: soloQueue.value[0]?.track,
+        contributorUsername: session.value?.user.username,
+        contributorDisplayName: session.value?.user.displayName,
+      }
+      applyAudioPlayback(soloPlayback.value, true)
+      return
+    }
+
+    if (prevTrack) {
+      recordSoloHistory(prevTrack, reason === 'ended' ? prevTrack.durationSeconds : (audio?.currentTime || currentTime.value))
+    }
+
+    if (soloQueue.value.length > 0) {
+      const [first, ...rest] = soloQueue.value
+      const updatedQueue = [...rest]
+      if (soloRepeatMode.value === 'all' && prevTrack) {
+        updatedQueue.push(makeSoloQueueEntry(toSong(prevTrack)))
+      }
+      soloQueue.value = updatedQueue
+      isListening.value = true
+      soloPlayback.value = {
+        revision: soloPlayback.value.revision + 1,
+        serverTime: new Date().toISOString(),
+        status: 'playing',
+        pausedForEmpty: false,
+        positionSeconds: 0,
+        currentTrack: first.track,
+        nextTrack: updatedQueue[0]?.track,
+        contributorUsername: session.value?.user.username,
+        contributorDisplayName: session.value?.user.displayName,
+      }
+      applyAudioPlayback(soloPlayback.value, true)
+      return
+    }
+
+    if (soloRepeatMode.value === 'all' && prevTrack) {
+      isListening.value = true
+      soloPlayback.value = {
+        ...soloPlayback.value,
+        revision: soloPlayback.value.revision + 1,
+        serverTime: new Date().toISOString(),
+        status: 'playing',
+        positionSeconds: 0,
+        nextTrack: undefined,
+      }
+      applyAudioPlayback(soloPlayback.value, true)
+      return
+    }
+
+    soloPlayback.value = {
+      revision: soloPlayback.value.revision + 1,
+      serverTime: new Date().toISOString(),
+      status: 'stopped',
+      pausedForEmpty: false,
+      positionSeconds: 0,
+      currentTrack: undefined,
+      nextTrack: undefined,
+    }
+    applyAudioPlayback(soloPlayback.value, true)
+  }
+
+  function playSoloNow(song: SubsonicSong, autoSwitchToSolo = true): void {
+    const entry = makeSoloQueueEntry(song)
+    if (soloPlayback.value.currentTrack && soloPlayback.value.currentTrack.id !== entry.track.id) {
+      recordSoloHistory(soloPlayback.value.currentTrack, audio?.currentTime || currentTime.value)
+    }
+    if (autoSwitchToSolo) listeningMode.value = 'solo'
+    isListening.value = true
+    soloPlayback.value = {
+      revision: soloPlayback.value.revision + 1,
+      serverTime: new Date().toISOString(),
+      status: 'playing',
+      pausedForEmpty: false,
+      positionSeconds: 0,
+      currentTrack: entry.track,
+      nextTrack: soloQueue.value[0]?.track,
+      contributorUsername: session.value?.user.username,
+      contributorDisplayName: session.value?.user.displayName,
+    }
+    applyAudioPlayback(soloPlayback.value, true)
+  }
+
+  function adoptCurrentRoomTrackForSolo(autoPlay = true): void {
+    const roomState = roomPlayback.value
+    const track = roomState?.currentTrack
+    if (!track) return
+    const pos = roomState ? currentExpectedPosition(roomState) : 0
+    const nextStatus: PlaybackState['status'] = autoPlay || (isListening.value && roomState?.status === 'playing') ? 'playing' : 'paused'
+    listeningMode.value = 'solo'
+    if (nextStatus === 'playing') isListening.value = true
+    soloPlayback.value = {
+      revision: soloPlayback.value.revision + 1,
+      serverTime: new Date().toISOString(),
+      status: nextStatus,
+      pausedForEmpty: false,
+      positionSeconds: pos,
+      currentTrack: track,
+      nextTrack: soloQueue.value[0]?.track,
+      contributorUsername: session.value?.user.username,
+      contributorDisplayName: session.value?.user.displayName,
+    }
+    applyAudioPlayback(soloPlayback.value, true)
+    if (autoPlay) showNotice('adoptedRoomTrack', { title: track.title })
+  }
+
+  function cycleSoloRepeatMode(): void {
+    const order: SoloRepeatMode[] = ['all', 'one', 'off']
+    const nextIndex = (order.indexOf(soloRepeatMode.value) + 1) % order.length
+    soloRepeatMode.value = order[nextIndex]
+  }
+
+  async function setListeningMode(mode: ListeningMode): Promise<void> {
+    if (mode === listeningMode.value && !(mode === 'together' && soloOnlySession.value)) return
+    if (mode === 'solo') {
+      listeningMode.value = 'solo'
+      if (!soloPlayback.value.currentTrack && roomPlayback.value?.currentTrack) {
+        adoptCurrentRoomTrackForSolo(false)
+      } else {
+        if (soloPlayback.value.status === 'playing') isListening.value = true
+        applyAudioPlayback(soloPlayback.value, true)
+      }
+      reportPresence(true)
+      return
+    }
+    // Switching back to Together mode
+    if (soloPlayback.value.currentTrack) {
+      const savedPos = audio && loadedTrackID === soloPlayback.value.currentTrack.id
+        ? (audio.currentTime || soloPlayback.value.positionSeconds || 0)
+        : (soloPlayback.value.positionSeconds || 0)
+      soloPlayback.value = {
+        ...soloPlayback.value,
+        status: 'paused',
+        positionSeconds: savedPos,
+      }
+    }
+    if (soloOnlySession.value) {
+      await refreshAvailableRooms()
+      if (openRooms.value.length === 1) {
+        await enterRoom(openRooms.value[0].roomID)
+      } else {
+        await openLobby()
+      }
+      return
+    }
+    listeningMode.value = 'together'
+    reportPresence(true)
+    if (snapshot.value) applyAudioPlayback(snapshot.value.playback, true)
+  }
+
+  async function openSendToTogether(target: SendTogetherTarget): Promise<void> {
+    if (!availableRooms.value.length) void refreshAvailableRooms()
+    sendDialogTarget.value = target
+  }
+
+  function closeSendToTogether(): void {
+    sendDialogTarget.value = null
+  }
+
+  async function sendToTogether(
+    target: SendTogetherTarget,
+    options: { targetRoomID?: string; comment?: string; alsoChat?: boolean; switchAfterSend?: boolean } = {},
+  ): Promise<boolean> {
+    if (!gateway || !subsonic) return false
+    if (!availableRooms.value.length) await refreshAvailableRooms()
+    const resolvedRoomID = options.targetRoomID || (
+      !soloOnlySession.value && roomID.value && room.value?.status === 'open'
+        ? roomID.value
+        : (openRooms.value.length === 1 ? openRooms.value[0].roomID : '')
+    )
+    if (!resolvedRoomID) {
+      if (openRooms.value.length > 1) {
+        sendDialogTarget.value = target
+      } else {
+        showNotice('noOpenRooms')
+      }
+      return false
+    }
+
+    const targetRoom = availableRooms.value.find((item) => item.roomID === resolvedRoomID) || (resolvedRoomID === room.value?.roomID ? room.value : null)
+    const fallbackFolder = targetRoom?.musicFolderIDs?.includes(folderID.value)
+      ? folderID.value
+      : (targetRoom?.musicFolderIDs?.[0] || folderID.value || 1)
+
+    busy.value = true
+    try {
+      if (soloOnlySession.value || resolvedRoomID !== roomID.value) {
+        try {
+          await gateway.join(resolvedRoomID)
+        } catch (cause) {
+          if (!(cause instanceof GatewayError) || cause.code !== 'membership_required' || !invitation.value) throw cause
+          await gateway.redeem(resolvedRoomID, invitation.value)
+          await gateway.join(resolvedRoomID)
+        }
+      }
+
+      let songs: SubsonicSong[] = []
+      let summaryTitle = ''
+      let ref: ChatReference | null = null
+
+      if (target.kind === 'track') {
+        songs = [target.song]
+        summaryTitle = target.song.title
+        ref = trackReference(target.song)
+      } else if (target.kind === 'album') {
+        const full = target.album.song?.length ? target.album : await subsonic.album(target.album.id)
+        songs = full.song || []
+        summaryTitle = `${full.name} (${songs.length})`
+        ref = { kind: 'album', id: full.id, title: full.name, artist: full.artist }
+      } else {
+        const full = target.playlist.entry?.length ? target.playlist : await subsonic.playlist(target.playlist.id)
+        songs = full.entry || []
+        summaryTitle = `${full.name} (${songs.length})`
+        if (songs[0]) ref = trackReference(songs[0])
+      }
+
+      let added = 0
+      for (const song of songs) {
+        const trackFolder = song.musicFolderId && (!targetRoom?.musicFolderIDs?.length || targetRoom.musicFolderIDs.includes(song.musicFolderId))
+          ? song.musicFolderId
+          : fallbackFolder
+        const result = await gateway.addTrack(resolvedRoomID, subsonic.toTrack(song, trackFolder))
+        added += 1
+        if (!soloOnlySession.value && resolvedRoomID === roomID.value && snapshot.value) {
+          snapshot.value = {
+            ...snapshot.value,
+            queue: result.queue || [],
+            ...(result.playback ? { playback: result.playback } : {}),
+          }
+          if (result.playback && !isSoloMode.value) applyPlaybackEvent(result.playback)
+        }
+      }
+
+      const trimmedNote = options.comment?.trim() || ''
+      if (added > 0 && (trimmedNote || options.alsoChat)) {
+        try {
+          const message = await gateway.sendMessage(resolvedRoomID, {
+            body: trimmedNote,
+            messageType: 'review',
+            references: ref ? [ref] : [],
+          })
+          if (!soloOnlySession.value && resolvedRoomID === roomID.value) upsertMessage(message)
+        } catch {
+          // Queue addition already succeeded; ignore transient chat failure.
+        }
+      }
+
+      const roomLabel = targetRoom?.name || room.value?.name || resolvedRoomID
+      if (added > 0) {
+        showNotice('sentToTogether', {
+          title: target.kind === 'track' ? summaryTitle : `${(target.kind === 'album' ? target.album.name : target.playlist.name)} (${added})`,
+          room: roomLabel,
+        })
+      }
+      sendDialogTarget.value = null
+      if (options.switchAfterSend) {
+        if (soloOnlySession.value || resolvedRoomID !== roomID.value) {
+          await enterRoom(resolvedRoomID)
+        } else {
+          await setListeningMode('together')
+        }
+      }
+      return added > 0
+    } catch (cause) {
+      failTransient(cause)
+      return false
+    } finally {
+      busy.value = false
+    }
+  }
+
   async function addSong(song: SubsonicSong, playNext = false): Promise<void> {
+    if (isSoloMode.value) {
+      const entry = makeSoloQueueEntry(song)
+      if (playNext) soloQueue.value = [entry, ...soloQueue.value]
+      else soloQueue.value = [...soloQueue.value, entry]
+      if (!soloPlayback.value.currentTrack) advanceSoloTrack('next')
+      else soloPlayback.value = { ...soloPlayback.value, nextTrack: soloQueue.value[0]?.track }
+      showNotice('queuedSolo', { title: song.title })
+      return
+    }
     if (!gateway || !subsonic || !folderID.value || busy.value || !queueRemaining.value) return
     busy.value = true
     try {
@@ -469,7 +1189,25 @@ export const useRoomStore = defineStore('room', () => {
   }
 
   async function addAlbum(album: SubsonicAlbum): Promise<void> {
-    if (!gateway || !subsonic || !folderID.value || busy.value) return
+    if (!subsonic || !folderID.value || busy.value) return
+    if (isSoloMode.value) {
+      busy.value = true
+      try {
+        const full = album.song ? album : await subsonic.album(album.id)
+        const songs = full.song || []
+        const entries = songs.map((song) => makeSoloQueueEntry(song))
+        soloQueue.value = [...soloQueue.value, ...entries]
+        if (!soloPlayback.value.currentTrack && entries.length) advanceSoloTrack('next')
+        else soloPlayback.value = { ...soloPlayback.value, nextTrack: soloQueue.value[0]?.track }
+        if (entries.length > 0) showNotice('queuedSolo', { title: `${full.name} (${entries.length})` })
+      } catch (cause) {
+        failTransient(cause)
+      } finally {
+        busy.value = false
+      }
+      return
+    }
+    if (!gateway) return
     busy.value = true
     let added = 0
     try {
@@ -494,6 +1232,14 @@ export const useRoomStore = defineStore('room', () => {
     if (!subsonic) return
     try {
       const full = playlist.entry ? playlist : await subsonic.playlist(playlist.id)
+      if (isSoloMode.value) {
+        const entries = (full.entry || []).map((song) => makeSoloQueueEntry(song))
+        soloQueue.value = [...soloQueue.value, ...entries]
+        if (!soloPlayback.value.currentTrack && entries.length) advanceSoloTrack('next')
+        else soloPlayback.value = { ...soloPlayback.value, nextTrack: soloQueue.value[0]?.track }
+        if (entries.length > 0) showNotice('queuedSolo', { title: `${full.name} (${entries.length})` })
+        return
+      }
       for (const song of full.entry || []) {
         if (queueRemaining.value <= 0) break
         await addSong(song)
@@ -528,6 +1274,7 @@ export const useRoomStore = defineStore('room', () => {
         connected.value = true
         reconnecting.value = false
         reconnectAttempt = 0
+        reportPresence(true)
         if (messages.value.length || chatVisible.value) void loadMessages()
       })
       current.addEventListener('message', (event) => {
@@ -610,14 +1357,40 @@ export const useRoomStore = defineStore('room', () => {
       return
     }
     if (event.type === 'presence') {
-      const payload = event.payload as { onlineUsernames?: string[]; onlineCount?: number; members?: Member[] }
+      const payload = event.payload as {
+        onlineUsernames?: string[]
+        onlineCount?: number
+        members?: Member[]
+        listening?: Record<string, MemberListeningState>
+      }
       const online = new Set((payload.onlineUsernames || []).map((value) => value.toLowerCase()))
-      const nextMembers = payload.members || snapshot.value.members.map((member) => ({
-        ...member,
-        online: online.has(member.username.toLowerCase()),
-      }))
+      const listening = payload.listening || {}
+      const applyMemberState = (member: Member): Member => {
+        const key = member.username.toLowerCase()
+        const isOnline = payload.members ? member.online : online.has(key)
+        const state = listening[key]
+        if (state) {
+          return {
+            ...member,
+            online: isOnline,
+            listeningMode: state.mode,
+            listeningStatus: state.status,
+            soloTrack: state.mode === 'solo' ? state.soloTrack : undefined,
+          }
+        }
+        return {
+          ...member,
+          online: isOnline,
+          ...(isOnline
+            ? {}
+            : { listeningMode: undefined, listeningStatus: undefined, soloTrack: undefined }),
+        }
+      }
+      const nextMembers = (payload.members || snapshot.value.members).map(applyMemberState)
+      const nextSelf = snapshot.value.self ? applyMemberState(snapshot.value.self) : snapshot.value.self
       snapshot.value = {
         ...snapshot.value,
+        self: nextSelf,
         members: nextMembers,
         room: { ...snapshot.value.room, onlineCount: payload.onlineCount ?? nextMembers.filter((member) => member.online).length },
       }
@@ -629,12 +1402,14 @@ export const useRoomStore = defineStore('room', () => {
     const previous = snapshot.value.playback
     updateServerClockOffset(next)
     snapshot.value = { ...snapshot.value, playback: next }
-    applyAudioPlayback(
-      next,
-      previous.currentTrack?.id !== next.currentTrack?.id ||
-        previous.status !== next.status ||
-        previous.revision !== next.revision,
-    )
+    if (!isSoloMode.value) {
+      applyAudioPlayback(
+        next,
+        previous.currentTrack?.id !== next.currentTrack?.id ||
+          previous.status !== next.status ||
+          previous.revision !== next.revision,
+      )
+    }
   }
 
   function ensureAudio(): HTMLAudioElement | null {
@@ -655,10 +1430,15 @@ export const useRoomStore = defineStore('room', () => {
     audio.addEventListener('canplay', () => {
       audioLoading.value = false
       if (pendingSeek !== null) seekAudio(pendingSeek)
-      if (playback.value?.status === 'playing' && isListening.value) void safePlay()
+      if (playback.value?.status === 'playing' && (isSoloMode.value || isListening.value)) void safePlay()
     })
     audio.addEventListener('timeupdate', () => {
-      if (audio && isListening.value) currentTime.value = audio.currentTime || 0
+      if (audio && (isListening.value || (isSoloMode.value && soloPlayback.value.status === 'playing'))) {
+        currentTime.value = audio.currentTime || 0
+      }
+    })
+    audio.addEventListener('ended', () => {
+      if (isSoloMode.value) void advanceSoloTrack('ended')
     })
     audio.addEventListener('waiting', () => { audioLoading.value = true })
     audio.addEventListener('playing', () => {
@@ -678,7 +1458,7 @@ export const useRoomStore = defineStore('room', () => {
   function applyAudioPlayback(next: PlaybackState, force = false): void {
     const player = ensureAudio()
     const track = next.currentTrack
-    const target = currentExpectedPosition(next)
+    const target = isSoloMode.value ? (next.positionSeconds || 0) : currentExpectedPosition(next)
     if (!player || !subsonic) {
       currentTime.value = target
       return
@@ -694,11 +1474,13 @@ export const useRoomStore = defineStore('room', () => {
       return
     }
     const changed = loadedTrackID !== track.id
+    const activeListening = isSoloMode.value || isListening.value
     if (changed) {
       currentTime.value = target
       loadedTrackID = track.id
       audioDuration.value = 0
       lyrics.value = []
+      lyricOffset.value = readTrackLyricOffset(track.id)
       pendingSeek = target
       audioLoading.value = true
       audioFailed.value = false
@@ -708,10 +1490,10 @@ export const useRoomStore = defineStore('room', () => {
       preloadNext(next)
     } else if (force || needsHardSeek(player.currentTime, target)) {
       seekAudio(target)
-    } else if (!isListening.value || player.paused) {
+    } else if (!activeListening || player.paused) {
       currentTime.value = target
     }
-    if (next.status === 'playing' && isListening.value) void safePlay()
+    if (next.status === 'playing' && activeListening) void safePlay()
     else player.pause()
     updateMediaSession()
   }
@@ -761,7 +1543,7 @@ export const useRoomStore = defineStore('room', () => {
   }
 
   async function safePlay(): Promise<void> {
-    if (!audio || playback.value?.status !== 'playing' || !isListening.value) return
+    if (!audio || playback.value?.status !== 'playing' || (!isSoloMode.value && !isListening.value)) return
     try {
       if (eqEnabled.value && eqAvailable) ensureEqGraph()
       if (audioContext?.state === 'suspended') await audioContext.resume()
@@ -791,6 +1573,24 @@ export const useRoomStore = defineStore('room', () => {
   }
 
   async function togglePlayback(): Promise<void> {
+    if (isSoloMode.value) {
+      if (!soloPlayback.value.currentTrack) {
+        if (soloQueue.value.length) advanceSoloTrack('next')
+        return
+      }
+      const playingNow = soloPlayback.value.status === 'playing'
+      const pos = audio ? (audio.currentTime || soloPlayback.value.positionSeconds || 0) : (soloPlayback.value.positionSeconds || 0)
+      soloPlayback.value = {
+        ...soloPlayback.value,
+        revision: soloPlayback.value.revision + 1,
+        serverTime: new Date().toISOString(),
+        status: playingNow ? 'paused' : 'playing',
+        positionSeconds: pos,
+      }
+      if (!playingNow) isListening.value = true
+      applyAudioPlayback(soloPlayback.value, false)
+      return
+    }
     if (!playback.value) return
     if (!canControl.value) {
       if (isListening.value) stopListening()
@@ -829,14 +1629,34 @@ export const useRoomStore = defineStore('room', () => {
 
   async function seek(position: number): Promise<void> {
     if (!canControl.value) return
-    await command('seek', clamp(position, 0, duration.value))
+    const bounded = clamp(position, 0, duration.value)
+    if (isSoloMode.value) {
+      soloPlayback.value = {
+        ...soloPlayback.value,
+        revision: soloPlayback.value.revision + 1,
+        serverTime: new Date().toISOString(),
+        positionSeconds: bounded,
+      }
+      seekAudio(bounded)
+      return
+    }
+    await command('seek', bounded)
   }
 
   async function next(): Promise<void> {
+    if (isSoloMode.value) {
+      advanceSoloTrack('next')
+      return
+    }
     if (canSkip.value) await command('next')
   }
 
   async function removeQueue(entry: QueueEntry): Promise<void> {
+    if (isSoloMode.value) {
+      soloQueue.value = soloQueue.value.filter((item) => item.queueID !== entry.queueID)
+      soloPlayback.value = { ...soloPlayback.value, nextTrack: soloQueue.value[0]?.track }
+      return
+    }
     if (!gateway || !session.value) return
     const own = entry.contributorUsername.toLowerCase() === session.value.user.username.toLowerCase()
     if (!canManage.value && !own) return
@@ -853,9 +1673,15 @@ export const useRoomStore = defineStore('room', () => {
   }
 
   async function reorderQueue(from: number, to: number): Promise<void> {
-    if (!gateway || !snapshot.value || !canReorderQueue.value || from === to || from < 0 || to < 0 || from >= queue.value.length || to >= queue.value.length) return
+    if (!canReorderQueue.value || from === to || from < 0 || to < 0 || from >= queue.value.length || to >= queue.value.length) return
     const nextQueue = [...queue.value]
     nextQueue.splice(to, 0, nextQueue.splice(from, 1)[0])
+    if (isSoloMode.value) {
+      soloQueue.value = nextQueue
+      soloPlayback.value = { ...soloPlayback.value, nextTrack: soloQueue.value[0]?.track }
+      return
+    }
+    if (!gateway || !snapshot.value) return
     try {
       const result = await gateway.reorderQueue(roomID.value, nextQueue)
       snapshot.value = { ...snapshot.value, queue: result.queue }
@@ -872,6 +1698,7 @@ export const useRoomStore = defineStore('room', () => {
     activeTab.value = 'catalog'
     immersive.value = false
     infoOpen.value = false
+    profileUsername.value = ''
     if (id) { await openArtist({ id, name }); return }
     catalogQuery.value = name
     await searchCatalog()
@@ -884,6 +1711,7 @@ export const useRoomStore = defineStore('room', () => {
     activeTab.value = 'catalog'
     immersive.value = false
     infoOpen.value = false
+    profileUsername.value = ''
     if (id) { await openAlbum({ id, name }); return }
     catalogQuery.value = name
     await searchCatalog()
@@ -950,9 +1778,21 @@ export const useRoomStore = defineStore('room', () => {
     if (canControl.value) await addSong(song, true)
   }
 
-  async function previous(): Promise<void> { if (canControl.value) await command('previous') }
+  async function previous(): Promise<void> {
+    if (isSoloMode.value) {
+      advanceSoloTrack('previous')
+      return
+    }
+    if (canControl.value) await command('previous')
+  }
 
   async function topQueue(entry: QueueEntry): Promise<void> {
+    if (isSoloMode.value) {
+      const rest = soloQueue.value.filter((item) => item.queueID !== entry.queueID)
+      soloQueue.value = [entry, ...rest]
+      soloPlayback.value = { ...soloPlayback.value, nextTrack: soloQueue.value[0]?.track }
+      return
+    }
     if (!gateway || !snapshot.value || !canReorderQueue.value) return
     try {
       const result = await gateway.topQueue(roomID.value, entry.queueID)
@@ -961,6 +1801,18 @@ export const useRoomStore = defineStore('room', () => {
   }
 
   async function shuffleQueue(): Promise<void> {
+    if (isSoloMode.value) {
+      const copy = [...soloQueue.value]
+      for (let i = copy.length - 1; i > 0; i -= 1) {
+        const j = Math.floor(Math.random() * (i + 1))
+        const tmp = copy[i]
+        copy[i] = copy[j]
+        copy[j] = tmp
+      }
+      soloQueue.value = copy
+      soloPlayback.value = { ...soloPlayback.value, nextTrack: soloQueue.value[0]?.track }
+      return
+    }
     if (!gateway || !snapshot.value || !canManage.value) return
     try {
       const result = await gateway.shuffleQueue(roomID.value)
@@ -969,6 +1821,10 @@ export const useRoomStore = defineStore('room', () => {
   }
 
   async function requeueHistory(entry: HistoryEntry): Promise<void> {
+    if (isSoloMode.value) {
+      await addSong(toSong(entry.track))
+      return
+    }
     if (!gateway || !snapshot.value || !queueRemaining.value || busy.value) return
     busy.value = true
     try {
@@ -997,6 +1853,11 @@ export const useRoomStore = defineStore('room', () => {
   }
 
   async function synchronizePlayback(): Promise<void> {
+    if (isSoloMode.value) {
+      if (soloPlayback.value.currentTrack) seekAudio(soloPlayback.value.positionSeconds || 0)
+      showNotice('synced')
+      return
+    }
     try {
       await refreshSnapshot(true)
       if (playback.value) seekAudio(currentExpectedPosition(playback.value))
@@ -1030,7 +1891,7 @@ export const useRoomStore = defineStore('room', () => {
   }
 
   async function loadMessages(older = false): Promise<void> {
-    if (!gateway || messagesLoading.value) return
+    if (!gateway || soloOnlySession.value || !roomID.value || messagesLoading.value) return
     messagesLoading.value = true
     try {
       const result = await gateway.chatMessages(roomID.value, 50, older ? messages.value[0]?.messageID : '')
@@ -1072,6 +1933,15 @@ export const useRoomStore = defineStore('room', () => {
     if (!draftReferences.value.some(item => item.kind === 'track' && item.id === song.id)) {
       draftReferences.value = [...draftReferences.value, trackReference(song)].slice(0, 5)
     }
+    activeTab.value = 'chat'
+    immersive.value = false
+  }
+
+  function suggestAlbumToChat(album: SubsonicAlbum): void {
+    if (!draftReferences.value.some(item => item.kind === 'album' && item.id === album.id)) {
+      draftReferences.value = [...draftReferences.value, { kind: 'album' as const, id: album.id, title: album.name, artist: album.artist }].slice(0, 5)
+    }
+    albumPopover.value = null
     activeTab.value = 'chat'
     immersive.value = false
   }
@@ -1225,16 +2095,39 @@ export const useRoomStore = defineStore('room', () => {
     if (audio) audio.volume = volume.value
   }
 
+  function adjustLyricOffset(delta: number): void {
+    const next = clamp(Math.round((lyricOffset.value + delta) * 10) / 10, -15, 15)
+    lyricOffset.value = next
+    if (currentTrack.value?.id) persistTrackLyricOffset(currentTrack.value.id, next)
+  }
+
+  function resetLyricOffset(): void {
+    lyricOffset.value = 0
+    if (currentTrack.value?.id) persistTrackLyricOffset(currentTrack.value.id, 0)
+  }
+
+  async function seekToLyric(line: LyricLine): Promise<void> {
+    if (!canControl.value || !currentTrack.value || !Number.isFinite(line.time)) return
+    const target = clamp(line.time - lyricOffset.value, 0, duration.value || line.time)
+    await seek(target)
+  }
+
   function startClocks(): void {
     if (progressTimer === null) {
       progressTimer = window.setInterval(() => {
+        if (isSoloMode.value) {
+          if (audio && soloPlayback.value.status === 'playing' && !audio.paused) {
+            currentTime.value = audio.currentTime || 0
+          }
+          return
+        }
         if (audio && isListening.value && !audio.paused) currentTime.value = audio.currentTime || 0
         else if (playback.value?.status === 'playing') currentTime.value = currentExpectedPosition(playback.value)
       }, 250)
     }
     if (driftTimer === null) {
       driftTimer = window.setInterval(() => {
-        if (!audio || !isListening.value || playback.value?.status !== 'playing') return
+        if (isSoloMode.value || !audio || !isListening.value || playback.value?.status !== 'playing') return
         const expected = currentExpectedPosition(playback.value)
         if (needsHardSeek(audio.currentTime, expected)) seekAudio(expected)
       }, 10_000)
@@ -1253,8 +2146,20 @@ export const useRoomStore = defineStore('room', () => {
           : [],
       })
       navigator.mediaSession.playbackState = audio && !audio.paused ? 'playing' : 'paused'
-      navigator.mediaSession.setActionHandler('play', () => { void startListening() })
-      navigator.mediaSession.setActionHandler('pause', stopListening)
+      navigator.mediaSession.setActionHandler('play', () => {
+        if (isSoloMode.value) {
+          if (soloPlayback.value.status !== 'playing') void togglePlayback()
+        } else {
+          void startListening()
+        }
+      })
+      navigator.mediaSession.setActionHandler('pause', () => {
+        if (isSoloMode.value) {
+          if (soloPlayback.value.status === 'playing') void togglePlayback()
+        } else {
+          stopListening()
+        }
+      })
       navigator.mediaSession.setActionHandler('nexttrack', canSkip.value ? () => { void next() } : null)
       navigator.mediaSession.setActionHandler('previoustrack', canControl.value ? () => { void previous() } : null)
       navigator.mediaSession.setActionHandler('seekto', canControl.value ? (details) => {
@@ -1285,8 +2190,64 @@ export const useRoomStore = defineStore('room', () => {
     clearPreload()
   }
 
+  function buildPresencePayload(): { listeningMode: ListeningMode; listeningStatus: 'playing' | 'paused'; soloTrack?: TrackRef | null } {
+    const mode = listeningMode.value
+    const status: 'playing' | 'paused' = mode === 'solo'
+      ? (soloPlayback.value.status === 'playing' ? 'playing' : 'paused')
+      : (playback.value?.status === 'playing' ? 'playing' : 'paused')
+    return {
+      listeningMode: mode,
+      listeningStatus: status,
+      soloTrack: mode === 'solo' ? (soloPlayback.value.currentTrack || null) : null,
+    }
+  }
+
+  function reportPresence(force = false): void {
+    if (!gateway || !session.value || !roomID.value || soloOnlySession.value || phase.value !== 'ready') return
+    const payload = buildPresencePayload()
+    const signature = `${payload.listeningMode}|${payload.listeningStatus}|${payload.soloTrack?.id || ''}`
+    if (!force && signature === lastPresenceSignature) return
+    lastPresenceSignature = signature
+    if (socket && socket.readyState === WebSocket.OPEN) {
+      try {
+        socket.send(JSON.stringify({ type: 'presence', ...payload }))
+        return
+      } catch {
+        // Fall through to REST presence update.
+      }
+    }
+    void gateway.updatePresence(roomID.value, payload).catch(() => {})
+  }
+
+  watch(
+    () => [
+      listeningMode.value,
+      soloPlayback.value.currentTrack?.id || '',
+      soloPlayback.value.status,
+      connected.value,
+      roomID.value,
+      soloOnlySession.value,
+    ],
+    () => {
+      reportPresence(false)
+    },
+  )
+
+  async function actOnMemberTrack(track: TrackRef, targetMode: 'default' | 'room' | 'solo' = 'default'): Promise<void> {
+    const song = toSong({
+      ...track,
+      musicFolderID: track.musicFolderID || folderID.value || 1,
+    })
+    const useSolo = targetMode === 'solo' || (targetMode === 'default' && isSoloMode.value)
+    if (useSolo) {
+      playSoloNow(song, true)
+      return
+    }
+    await sendToTogether({ kind: 'track', song })
+  }
+
   function handleVisibility(): void {
-    if (document.visibilityState !== 'visible' || phase.value !== 'ready') return
+    if (document.visibilityState !== 'visible' || phase.value !== 'ready' || soloOnlySession.value || !roomID.value) return
     void refreshSnapshot(false).catch(failTransient)
     if (!socket || socket.readyState > WebSocket.OPEN) connectRealtime()
   }
@@ -1302,24 +2263,28 @@ export const useRoomStore = defineStore('room', () => {
   })
 
   return {
-    phase, roomID, invitation, session, snapshot, activeTab, connected, reconnecting,
+    phase, lobbyMode, availableRooms, openRooms, roomID, invitation, session, snapshot, activeTab, connected, reconnecting,
     error, errorCode, notice, busy, currentTime, duration, volume, isListening,
-    autoplayBlocked, audioLoading, audioError, lyrics, activeLyricIndex, folders,
+    listeningMode, isSoloMode, soloOnlySession, soloRepeatMode, roomPlayback, soloPlayback, soloQueue, soloHistory, sendDialogTarget, roomQueueRemaining,
+    autoplayBlocked, audioLoading, audioError, lyrics, lyricOffset, lyricSynced, activeLyricIndex, folders,
     folderID, catalog, catalogMode, catalogSection, catalogTitle, catalogQuery, catalogLoading,
-    catalogError, selectedAlbum, selectedArtist, artistAlbums, favorites, playlists, selectedPlaylist,
+    catalogError, selectedAlbum, selectedArtist, artistAlbums, catalogPlaylist, smartMixKind, smartMixAlbums, smartMixSongs, filteredPlaylists,
+    totalSongCount, allAlbums, allAlbumsLoading, allArtists, songPageItems, songPageNumber, songPageLoading, albumPopover, albumPopoverLoading, artistCoverMap,
+    favorites, playlists, selectedPlaylist,
     favoritesLoading, room, self, playback, queue, history, members, currentTrack,
-    canManage, onlineCount, queueRemaining, deepLink, configure, start, login,
-    refreshSnapshot, browseCatalog, searchCatalog, selectCatalogSection, returnToCatalog,
-    openAlbum, openArtist, loadFavorites,
+    canManage, onlineCount, queueRemaining, deepLink, configure, start, login, enterRoom, startSoloFromLobby, openLobby, refreshAvailableRooms,
+    setListeningMode, adoptCurrentRoomTrackForSolo, cycleSoloRepeatMode, playSoloNow, openSendToTogether, closeSendToTogether, sendToTogether, reportPresence, actOnMemberTrack,
+    refreshSnapshot, browseCatalog, searchCatalog, selectCatalogSection, returnToCatalog, loadSongPage, loadRandomLuckySongs,
+    openAlbum, openArtist, openAlbumPopover, closeAlbumPopover, openCatalogPlaylist, openSmartMix, queueSmartMix, loadFavorites,
     openPlaylist, toggleStar, addSong, addAlbum, addPlaylist, startListening,
-    stopListening, togglePlayback, seek, next, removeQueue, moveQueue, setVolume,
+    stopListening, togglePlayback, seek, next, removeQueue, moveQueue, setVolume, adjustLyricOffset, resetLyricOffset, seekToLyric,
     coverURL, showNotice, disconnect, failTransient, sameUser, toSong, isStarred,
-    permissions, canControl, canSkip, canReorderQueue, canFulfillWish, updateNotice, immersive, profileUsername, infoOpen, adminURL,
+    permissions, canControl, canSkip, canReorderQueue, canFulfillWish, updateNotice, immersive, profileUsername, infoOpen, infoTab, openInfo, adminURL,
     navigateArtist, navigateAlbum, openReference, queueReference, searchResources, trackReference, refreshRandom,
     previous, playNext, topQueue, shuffleQueue, randomFillQueue, requeueHistory, loadOlderHistory, hasMoreHistory, historyLoading,
     reorderQueue, synchronizePlayback, updateRoomSettings,
     memberProfiles, referencedSongs, messages, hasMoreMessages, messagesLoading, unreadChatCount, chatVisible, stickerPacks, draftReferences, draftMentions,
-    loadMessages, loadOlderMessages, sendChat, recallChat, deleteChat, suggestTrackToChat, suggestUserToChat,
+    loadMessages, loadOlderMessages, sendChat, recallChat, deleteChat, suggestTrackToChat, suggestAlbumToChat, suggestUserToChat,
     wishResource, wishReference, openWishResource, queueWishResource, wishes, loadWishes, createWish, fulfillWish, deleteWish, roomInformation, memberProfile, selectBadge, removeMember, leaveRoom,
     eqEnabled, eqPreset, eqBands, eqAvailable, nativeBackgroundPlayback, setEqEnabled, setEqBandGain, applyEqPreset,
     handleEvent,

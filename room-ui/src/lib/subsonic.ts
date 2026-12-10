@@ -78,7 +78,7 @@ export class SubsonicClient {
   async browse(folderID: number): Promise<CatalogResults> {
     const [songsResponse, albumsResponse, artistsResponse] = await Promise.all([
       this.request('getRandomSongs', { size: 80, musicFolderId: folderID }),
-      this.request('getAlbumList2', { type: 'newest', size: 60, musicFolderId: folderID }),
+      this.request('getAlbumList2', { type: 'newest', size: 500, offset: 0, musicFolderId: folderID }),
       this.request('getArtists', { musicFolderId: folderID }),
     ])
     const artists: SubsonicArtist[] = []
@@ -88,16 +88,67 @@ export class SubsonicClient {
     return {
       songs: list<SubsonicSong>(songsResponse.randomSongs?.song),
       albums: list<SubsonicAlbum>(albumsResponse.albumList2?.album),
-      artists: artists.slice(0, 80),
+      artists,
     }
+  }
+
+  async scanCount(): Promise<number> {
+    try {
+      const result = await this.request('getScanStatus')
+      return Math.max(0, Number(result.scanStatus?.count || 0))
+    } catch {
+      return 0
+    }
+  }
+
+  async allAlbums(
+    folderID: number,
+    type: 'newest' | 'alphabeticalByName' | 'recent' | 'frequent' = 'newest',
+    onBatch?: (accumulated: SubsonicAlbum[]) => void,
+  ): Promise<SubsonicAlbum[]> {
+    const chunkSize = 500
+    const all: SubsonicAlbum[] = []
+    const seen = new Set<string>()
+    let offset = 0
+    while (offset < 50_000) {
+      const result = await this.request('getAlbumList2', {
+        type,
+        size: chunkSize,
+        offset,
+        musicFolderId: folderID,
+      })
+      const batch = list<SubsonicAlbum>(result.albumList2?.album)
+      for (const album of batch) {
+        if (!seen.has(album.id)) {
+          seen.add(album.id)
+          all.push(album)
+        }
+      }
+      if (onBatch) onBatch([...all])
+      if (batch.length < chunkSize) break
+      offset += chunkSize
+    }
+    return all
+  }
+
+  async songPage(folderID: number, offset: number, size = 24, query = ''): Promise<SubsonicSong[]> {
+    const result = await this.request('search3', {
+      query,
+      songCount: size,
+      songOffset: Math.max(0, offset),
+      albumCount: 0,
+      artistCount: 0,
+      musicFolderId: folderID,
+    })
+    return list<SubsonicSong>(result.searchResult3?.song)
   }
 
   async search(query: string, folderID: number): Promise<CatalogResults> {
     const result = await this.request('search3', {
       query,
-      songCount: 80,
-      albumCount: 40,
-      artistCount: 40,
+      songCount: 500,
+      albumCount: 200,
+      artistCount: 100,
       musicFolderId: folderID,
     })
     const search = result.searchResult3 || {}
@@ -137,6 +188,15 @@ export class SubsonicClient {
   async artistAlbums(artistID: string): Promise<SubsonicAlbum[]> {
     const result = await this.request('getArtist', { id: artistID })
     return list<SubsonicAlbum>(result.artist?.album)
+  }
+
+  async albumList(
+    type: 'newest' | 'recent' | 'frequent' | 'random',
+    folderID: number,
+    size = 24,
+  ): Promise<SubsonicAlbum[]> {
+    const result = await this.request('getAlbumList2', { type, size, musicFolderId: folderID })
+    return list<SubsonicAlbum>(result.albumList2?.album)
   }
 
   async starred(): Promise<CatalogResults> {
@@ -198,6 +258,7 @@ export class SubsonicClient {
       id: song.id,
       musicFolderID: song.musicFolderId || musicFolderID,
       albumID: song.albumId,
+      artistID: song.artistId,
       title: song.title || t('unknownSong'),
       artist: song.artist || t('unknownArtist'),
       album: song.album || t('unknownAlbum'),

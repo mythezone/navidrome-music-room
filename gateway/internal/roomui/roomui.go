@@ -22,7 +22,10 @@ func Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		setHeaders(w)
 		roomID := r.PathValue("room_id")
-		path := strings.TrimPrefix(r.URL.Path, "/join/"+roomID)
+		path := r.URL.Path
+		if roomID != "" {
+			path = strings.TrimPrefix(path, "/join/"+roomID)
+		}
 		if path == "" || path == "/" {
 			serveIndex(w, content)
 			return

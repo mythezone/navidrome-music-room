@@ -67,4 +67,30 @@ describe('new Subsonic helpers', () => {
     fetchMock.mockResolvedValue({ ok: true, json: async () => ({ 'subsonic-response': { status: 'ok' } }) } as Response)
     expect(await client.searchSongs('Missing', 7)).toEqual([])
   })
+
+  it('paginates full album catalog beyond 500 and fetches arbitrary song pages via search3', async () => {
+    const first500 = Array.from({ length: 500 }, (_, i) => ({ id: `a-${i}`, name: `Album ${i}` }))
+    const tail12 = Array.from({ length: 12 }, (_, i) => ({ id: `a-${500 + i}`, name: `Album ${500 + i}` }))
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = new URL(String(input))
+      if (url.pathname.endsWith('/getAlbumList2.view')) {
+        const offset = Number(url.searchParams.get('offset') || 0)
+        return { ok: true, json: async () => ({ 'subsonic-response': { status: 'ok', albumList2: { album: offset === 0 ? first500 : tail12 } } }) } as Response
+      }
+      if (url.pathname.endsWith('/search3.view')) {
+        const offset = Number(url.searchParams.get('songOffset') || 0)
+        return { ok: true, json: async () => ({ 'subsonic-response': { status: 'ok', searchResult3: { song: [{ id: `song-${offset}`, title: `Track ${offset}` }] } } }) } as Response
+      }
+      if (url.pathname.endsWith('/getScanStatus.view')) {
+        return { ok: true, json: async () => ({ 'subsonic-response': { status: 'ok', scanStatus: { count: 28705 } } }) } as Response
+      }
+      return { ok: true, json: async () => ({ 'subsonic-response': { status: 'ok' } }) } as Response
+    })
+    const client = new SubsonicClient('https://music.test', { username: 'u', salt: 's', token: 't' })
+    const albums = await client.allAlbums(1)
+    expect(albums).toHaveLength(512)
+    expect(await client.scanCount()).toBe(28705)
+    const pageSongs = await client.songPage(1, 240, 24)
+    expect(pageSongs[0].id).toBe('song-240')
+  })
 })

@@ -15,7 +15,12 @@ const { t, locale } = useI18n()
         <img v-if="entry.track.coverArtID" :src="store.coverURL(entry.track.coverArtID, 112)" alt="" loading="lazy" /><div v-else class="mini-art"><i aria-hidden="true" class="mdi mdi-history" /></div>
         <div class="track-main"><strong>{{ entry.track.title }}</strong><TrackLinks :artist="entry.track.artist" :artist-id="entry.track.artistID" :album="entry.track.album" :album-id="entry.track.albumID" /><small>{{ new Date(entry.startedAt).toLocaleString(locale) }} · {{ t('requestedBy', { name: entry.contributorDisplayName || entry.contributorUsername }) }}</small></div>
         <time>{{ formatDuration(entry.playedSeconds || entry.track.durationSeconds) }}</time>
-        <div class="row-actions"><TrackActions :song="store.toSong(entry.track)" /><button class="icon-button" :disabled="!store.queueRemaining || store.busy" :title="t('requeue')" :aria-label="t('requeue')" @click="store.requeueHistory(entry)"><i aria-hidden="true" class="mdi mdi-playlist-plus" /></button></div>
+        <div class="row-actions">
+          <TrackActions :song="store.toSong(entry.track)" />
+          <button v-if="store.isSoloMode" class="icon-button" :title="t('playSolo')" :aria-label="t('playSolo')" @click="store.playSoloNow(store.toSong(entry.track))"><i aria-hidden="true" class="mdi mdi-play-circle-outline" /></button>
+          <button v-if="store.isSoloMode" class="icon-button" :disabled="store.busy" :title="t('sendToTogether')" :aria-label="t('sendToTogether')" @click="store.sendToTogether({ kind: 'track', song: store.toSong(entry.track) })"><i aria-hidden="true" class="mdi mdi-send-check-outline" /></button>
+          <button class="icon-button" :disabled="!store.queueRemaining || store.busy" :title="t(store.isSoloMode ? 'queueSolo' : 'requeue')" :aria-label="t(store.isSoloMode ? 'queueSolo' : 'requeue')" @click="store.requeueHistory(entry)"><i aria-hidden="true" class="mdi mdi-playlist-plus" /></button>
+        </div>
       </article>
     </div>
     <div v-else class="panel-empty"><i aria-hidden="true" class="mdi mdi-history" /><h3>{{ t('empty') }}</h3></div>

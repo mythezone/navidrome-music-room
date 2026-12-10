@@ -320,13 +320,27 @@ func (s *Server) buildSnapshot(ctx context.Context, session domain.Session, room
 		return domain.Snapshot{}, err
 	}
 	online := s.hub.OnlineUsers(room.RoomID)
-	for index := range members {
+	listening := s.hub.ListeningStates(room.RoomID)
+	applyPresenceToMember := func(member *domain.Member) {
 		for username := range online {
-			if domain.EqualUsername(members[index].Username, username) {
-				members[index].Online = true
+			if domain.EqualUsername(member.Username, username) {
+				member.Online = true
+				break
 			}
 		}
+		if state, ok := listening[strings.ToLower(member.Username)]; ok {
+			member.ListeningMode = state.Mode
+			member.ListeningStatus = state.Status
+			member.SoloTrack = state.SoloTrack
+		} else if member.Online {
+			member.ListeningMode = "together"
+		}
 	}
+	for index := range members {
+		applyPresenceToMember(&members[index])
+	}
+	room.OnlineCount = len(online)
+	applyPresenceToMember(&self)
 	queue, err := s.store.ListQueue(ctx, room.RoomID)
 	if err != nil {
 		return domain.Snapshot{}, err
@@ -338,12 +352,6 @@ func (s *Server) buildSnapshot(ctx context.Context, session domain.Session, room
 	history, err := s.store.History(ctx, room.RoomID, 50, 0)
 	if err != nil {
 		return domain.Snapshot{}, err
-	}
-	room.OnlineCount = len(online)
-	for username := range online {
-		if domain.EqualUsername(username, self.Username) {
-			self.Online = true
-		}
 	}
 
 	canManage := session.User.Admin || domain.EqualUsername(session.User.Username, room.OwnerUsername)
