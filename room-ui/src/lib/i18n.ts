@@ -67,8 +67,9 @@ exitImmersive|Exit immersive|退出沉浸模式|退出沉浸模式|没入モー�
 resize|Resize player and workspace|调整播放器与工作区宽度|調整播放器與工作區寬度|プレーヤーと作業領域の幅を調整|Ajustar reproductor y panel|Redimensionner le lecteur et le panneau|Player und Arbeitsbereich anpassen
 autoplay|Tap Start listening to enable audio.|请点击“开始收听”启用音频。|請點擊「開始收聽」啟用音訊。|「聴き始める」を押して音声を有効にします。|Pulsa Empezar a escuchar para activar el audio.|Appuyez sur Commencer à écouter pour activer l’audio.|Tippe auf Zuhören starten, um Audio zu aktivieren.
 eq|Equalizer|均衡器|等化器|イコライザー|Ecualizador|Égaliseur|Equalizer
+loudness|Match track loudness|自动平衡歌曲音量|自動平衡歌曲音量|曲ごとの音量を揃える|Igualar volumen entre canciones|Équilibrer le volume des morceaux|Titellautstärke angleichen
 eqEnable|Enable EQ|启用均衡器|啟用等化器|EQ を有効にする|Activar ecualizador|Activer l’égaliseur|EQ aktivieren
-eqMobile|Native audio on mobile preserves background playback. EQ is bypassed.|移动端使用原生音频保持后台播放，均衡器不生效。|行動裝置使用原生音訊保持背景播放，等化器不生效。|モバイルではバックグラウンド再生のため EQ を使用しません。|En móviles se omite el EQ para mantener el audio en segundo plano.|Sur mobile, l’égaliseur est désactivé pour préserver la lecture en arrière-plan.|Auf Mobilgeräten bleibt EQ für die Hintergrundwiedergabe deaktiviert.
+eqMobile|EQ is off on mobile. Leveling may interrupt background audio. Disable it and reload to restore native playback.|移动端不使用均衡器。音量平衡可能影响锁屏播放，关闭后刷新可恢复原生播放。|行動裝置不使用等化器。音量平衡可能影響背景播放，關閉後重新整理即可恢復。|モバイルでは EQ は無効です。バックグラウンド再生が止まる場合は音量調整をオフにし再読み込みしてください。|En móviles no hay EQ. Si se interrumpe el audio en segundo plano, desactiva la nivelación y recarga.|Sur mobile, l’égaliseur est désactivé. Si la lecture en arrière-plan s’interrompt, désactivez la normalisation et rechargez.|Mobil ist der EQ aus. Bei Problemen mit der Hintergrundwiedergabe den Lautstärkeausgleich ausschalten und neu laden.
 flat|Flat|平直|平直|フラット|Plano|Neutre|Neutral
 bass|Bass|低音|低音|低音|Graves|Basses|Bass
 vocal|Vocal|人声|人聲|ボーカル|Voces|Voix|Gesang

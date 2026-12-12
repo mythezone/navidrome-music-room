@@ -121,10 +121,12 @@ describe('Web Audio EQ', () => {
   it('connects exactly five filters once and applies/bypasses their gains', async () => {
     const filters: Array<{ type: string; frequency: { value: number }; Q: { value: number }; gain: { setTargetAtTime: ReturnType<typeof vi.fn> }; connect: ReturnType<typeof vi.fn>; disconnect: ReturnType<typeof vi.fn> }> = []
     const source = { connect: vi.fn(), disconnect: vi.fn() }
+    const output = { gain: { value: 1 }, connect: vi.fn(), disconnect: vi.fn() }
     const createSource = vi.fn(() => source)
     vi.stubGlobal('AudioContext', class {
       state = 'running'; currentTime = 0; destination = {}
       createMediaElementSource = createSource
+      createGain = () => output
       createBiquadFilter() {
         const filter = { type: '', frequency: { value: 0 }, Q: { value: 0 }, gain: { setTargetAtTime: vi.fn() }, connect: vi.fn(), disconnect: vi.fn() }
         filters.push(filter); return filter
@@ -140,6 +142,13 @@ describe('Web Audio EQ', () => {
     await store.setEqEnabled(false)
     filters.forEach(filter => expect(filter.gain.setTargetAtTime).toHaveBeenLastCalledWith(0, 0, .025))
     await store.setEqEnabled(true)
+    expect(store.loudnessEnabled).toBe(true)
+    store.setLoudness(false)
+    store.setVolume(0.25)
+    expect(output.gain.value).toBe(0.25)
+    expect(localStorage.getItem('nmr:loudness')).toBe('false')
+    store.setLoudness(true)
+    expect(output.gain.value).toBe(0.25)
     expect(createSource).toHaveBeenCalledOnce()
   })
   it('bypasses a saved EQ on mobile to preserve native background audio', async () => {
@@ -147,6 +156,7 @@ describe('Web Audio EQ', () => {
     vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (iPhone)')
     const store = room()
     expect(store.nativeBackgroundPlayback).toBe(true)
+    expect(store.loudnessEnabled).toBe(false)
     expect(store.eqEnabled).toBe(false)
     await store.setEqEnabled(true)
     expect(store.eqEnabled).toBe(false)

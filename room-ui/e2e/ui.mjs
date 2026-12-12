@@ -202,7 +202,11 @@ try {
   await mobile.getByRole('button', { name: 'Next / Skip track', exact: true }).click()
   assert.ok(calls.some(call => call.body?.command === 'next'))
   await mobile.getByRole('button', { name: 'Equalizer', exact: true }).click()
-  await mobile.getByText('Native audio on mobile preserves background playback. EQ is bypassed.').waitFor()
+  await mobile.getByText(/EQ is off on mobile/).waitFor()
+  const leveling = mobile.getByRole('checkbox', { name: 'Match track loudness' })
+  assert.equal(await leveling.isChecked(), false)
+  await leveling.check()
+  assert.equal(await mobile.evaluate(() => localStorage.getItem('nmr:loudness')), 'true')
   const incoming = { messageID: 'incoming', senderUsername: 'other', senderDisplayName: 'Another Listener', body: 'Hello from the room!', createdAt: stamp, references: [], mentions: [] }
   await emit(mobile, 'chat_message', incoming)
   assert.equal(await mobile.locator('.mobile-tabs .unread-badge').innerText(), '1')

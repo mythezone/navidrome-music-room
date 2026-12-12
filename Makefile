@@ -1,4 +1,4 @@
-VERSION ?= 1.2.2
+VERSION ?= 1.4.0
 GO_IMAGE ?= golang:1.26-bookworm
 GOPROXY ?= https://proxy.golang.org,direct
 

@@ -1,5 +1,6 @@
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import { defineStore } from 'pinia'
+import { connectLoudness } from '../lib/loudness'
 import { t, errorText } from '../lib/i18n'
 import { eqFrequencies, eqPresets, prefersNativeAudio, readEq, type EqPreset } from '../lib/eq'
 
@@ -232,11 +233,18 @@ export const useRoomStore = defineStore('room', () => {
   const hasMoreHistory = ref(true)
   const historyLoading = ref(false)
   const nativeBackgroundPlayback = prefersNativeAudio()
+  const loudnessEnabled = ref(!nativeBackgroundPlayback)
+  try {
+    const saved = localStorage.getItem('nmr:loudness')
+    if (saved !== null) loudnessEnabled.value = saved === 'true'
+  } catch { /* Private browsing */ }
+  let loudness: ReturnType<typeof connectLoudness> | undefined
   const eqSettings = readEq()
   const eqEnabled = ref(eqSettings.enabled && !nativeBackgroundPlayback)
   const eqPreset = ref<EqPreset>(eqSettings.preset)
   const eqBands = ref(eqFrequencies.map((frequency, index) => ({ frequency, gain: eqSettings.gains[index] })))
-  const eqAvailable = !nativeBackgroundPlayback && Boolean(window.AudioContext || (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext)
+  const audioProcessingAvailable = Boolean(window.AudioContext || (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext)
+  const eqAvailable = !nativeBackgroundPlayback && audioProcessingAvailable
   let audioContext: AudioContext | null = null
   let eqSource: MediaElementAudioSourceNode | null = null
   let eqFilters: BiquadFilterNode[] = []
@@ -1545,8 +1553,7 @@ export const useRoomStore = defineStore('room', () => {
   async function safePlay(): Promise<void> {
     if (!audio || playback.value?.status !== 'playing' || (!isSoloMode.value && !isListening.value)) return
     try {
-      if (eqEnabled.value && eqAvailable) ensureEqGraph()
-      if (audioContext?.state === 'suspended') await audioContext.resume()
+      prepareAudio()
       await audio.play()
       autoplayBlocked.value = false
       audioFailed.value = false
@@ -1601,10 +1608,7 @@ export const useRoomStore = defineStore('room', () => {
       isListening.value = true
       // Keep this media call in the click gesture. The authoritative response
       // will immediately seek it to the server anchor.
-      if (eqEnabled.value && eqAvailable) {
-        try { ensureEqGraph(); void audioContext?.resume().catch(() => {}) }
-        catch { eqEnabled.value = false; applyEqGains(); failTransient({ code: 'eq_unavailable' }) }
-      }
+      prepareAudio()
       if (audio?.src) void audio.play().catch(() => {})
     }
     await command(playback.value.status === 'playing' ? 'pause' : 'play')
@@ -2039,8 +2043,27 @@ export const useRoomStore = defineStore('room', () => {
     try { localStorage.setItem('nmr:eq:v1', JSON.stringify({ enabled: eqEnabled.value, preset: eqPreset.value, gains: eqBands.value.map(band => band.gain) })) }
     catch { /* Storage may be disabled; keep the current sound. */ }
   }
+  function prepareAudio(): void {
+    try {
+      if (eqEnabled.value || loudnessEnabled.value) ensureEqGraph()
+      if (audioContext && audioContext.state !== 'running') void audioContext.resume().catch(() => { autoplayBlocked.value = true })
+    } catch {
+      eqEnabled.value = false
+      loudnessEnabled.value = false
+      failTransient({ code: 'eq_unavailable' })
+    }
+  }
+
+  function setLoudness(enabled: boolean): void {
+    loudnessEnabled.value = enabled
+    if (loudness) loudness.setEnabled(enabled)
+    if (enabled) prepareAudio()
+    try { localStorage.setItem('nmr:loudness', String(loudnessEnabled.value)) }
+    catch { /* Keep the in-memory setting. */ }
+  }
+
   function ensureEqGraph(): boolean {
-    if (!eqAvailable || !audio) return false
+    if (!audioProcessingAvailable || !audio) return false
     if (eqSource) return true
     const AudioContextClass = window.AudioContext || (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
     if (!AudioContextClass) return false
@@ -2055,7 +2078,7 @@ export const useRoomStore = defineStore('room', () => {
     })
     let previous: AudioNode = eqSource
     for (const filter of eqFilters) { previous.connect(filter); previous = filter }
-    previous.connect(audioContext.destination)
+    loudness = connectLoudness(audioContext, previous, audio, loudnessEnabled.value, volume.value)
     applyEqGains()
     return true
   }
@@ -2092,7 +2115,8 @@ export const useRoomStore = defineStore('room', () => {
 
   function setVolume(next: number): void {
     volume.value = clamp(next, 0, 1)
-    if (audio) audio.volume = volume.value
+    if (loudness) loudness.setVolume(volume.value)
+    else if (audio) audio.volume = volume.value
   }
 
   function adjustLyricOffset(delta: number): void {
@@ -2257,6 +2281,7 @@ export const useRoomStore = defineStore('room', () => {
     disconnect()
     if (noticeTimer !== null) window.clearTimeout(noticeTimer)
     audio?.remove()
+    loudness?.dispose()
     eqSource?.disconnect()
     eqFilters.forEach(filter => filter.disconnect())
     void audioContext?.close()
@@ -2286,6 +2311,7 @@ export const useRoomStore = defineStore('room', () => {
     memberProfiles, referencedSongs, messages, hasMoreMessages, messagesLoading, unreadChatCount, chatVisible, stickerPacks, draftReferences, draftMentions,
     loadMessages, loadOlderMessages, sendChat, recallChat, deleteChat, suggestTrackToChat, suggestAlbumToChat, suggestUserToChat,
     wishResource, wishReference, openWishResource, queueWishResource, wishes, loadWishes, createWish, fulfillWish, deleteWish, roomInformation, memberProfile, selectBadge, removeMember, leaveRoom,
+    loudnessEnabled, setLoudness, audioProcessingAvailable,
     eqEnabled, eqPreset, eqBands, eqAvailable, nativeBackgroundPlayback, setEqEnabled, setEqBandGain, applyEqPreset,
     handleEvent,
   }

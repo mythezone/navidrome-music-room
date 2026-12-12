@@ -140,6 +140,7 @@ watch(() => [store.activeLyricIndex, store.lyrics, lyricsFocus.value, store.imme
         <div v-if="store.audioError" class="media-error" role="alert">{{ store.audioError }}</div>
         <div class="volume-row"><i aria-hidden="true" class="mdi mdi-volume-medium" /><input class="range" type="range" min="0" max="1" step="0.05" :value="store.volume" :aria-label="t('volume')" @input="store.setVolume(Number(($event.target as HTMLInputElement).value))" /></div>
         <section v-if="eqOpen" class="eq-panel" :aria-label="t('eq')">
+          <label class="toggle-label"><input type="checkbox" :checked="store.loudnessEnabled && store.audioProcessingAvailable" :disabled="!store.audioProcessingAvailable" @change="store.setLoudness(($event.target as HTMLInputElement).checked)" />{{ t('loudness') }}</label>
           <label class="toggle-label"><input type="checkbox" :checked="store.eqEnabled" :disabled="!store.eqAvailable" @change="store.setEqEnabled(($event.target as HTMLInputElement).checked)" />{{ t('eqEnable') }}</label>
           <p v-if="store.nativeBackgroundPlayback">{{ t('eqMobile') }}</p>
           <p v-else-if="!store.eqAvailable">{{ t('error.eq_unavailable') }}</p>

@@ -4,6 +4,13 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/en/1.1.
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-12
+
+### Added
+
+- Match track loudness locally during Together and Solo playback. The player measures active audio, smooths gain changes and limits peaks. It leaves the library, manual volume and shared timeline untouched.
+- Toggle loudness matching in the equalizer panel. Desktop browsers enable it by default. Mobile browsers keep native background playback until you opt in.
+
 ## [1.3.0] - 2026-12-10
 
 ### Added

@@ -44,7 +44,7 @@ RUN --mount=type=cache,target=/go/pkg/mod go test ./...
 
 FROM --platform=$BUILDPLATFORM ${PLUGIN_BUILD_IMAGE} AS plugin-build
 USER root
-ARG VERSION=1.3.0
+ARG VERSION=1.4.0
 ARG BUILDARCH
 ARG TINYGO_VERSION=0.44.0
 RUN if command -v tinygo >/dev/null 2>&1; then \
@@ -76,7 +76,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     LC_ALL=C grep -aFq -- "${normalized_version}" /out/plugin.wasm
 
 FROM --platform=$BUILDPLATFORM debian:bookworm-slim AS ndp-build
-ARG VERSION=1.3.0
+ARG VERSION=1.4.0
 RUN apt-get update && apt-get install -y --no-install-recommends zip ca-certificates && rm -rf /var/lib/apt/lists/*
 WORKDIR /out/plugin
 COPY plugin/manifest.json ./manifest.json
@@ -98,7 +98,7 @@ COPY --from=ndp-build /out/navidrome-music-room.ndp /navidrome-music-room.ndp
 COPY --from=ndp-build /out/release.json /release.json
 
 FROM debian:bookworm-slim
-ARG VERSION=1.3.0
+ARG VERSION=1.4.0
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates tzdata && rm -rf /var/lib/apt/lists/*
 COPY --from=gateway-build /out/music-room-launcher /usr/local/bin/music-room-launcher
 COPY --from=gateway-build /out/music-room-gateway /opt/music-room/release/music-room-gateway
