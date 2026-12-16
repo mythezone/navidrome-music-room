@@ -128,6 +128,8 @@ function RoomDialog({ open, room, folders, busy, onClose, onSave, t }) {
   const [playbackMode, setPlaybackMode] = useState('fifo')
   const [preload, setPreload] = useState(true)
   const [allowMemberSkip, setAllowMemberSkip] = useState(true)
+  const [guestsEnabled, setGuestsEnabled] = useState(false)
+  const [guestIdleMinutes, setGuestIdleMinutes] = useState(10)
   const [selectedFolders, setSelectedFolders] = useState([])
 
   useEffect(() => {
@@ -136,6 +138,8 @@ function RoomDialog({ open, room, folders, busy, onClose, onSave, t }) {
     setPlaybackMode(room?.playbackMode || 'fifo')
     setPreload(room?.preloadNextTrack ?? true)
     setAllowMemberSkip(room?.allowMemberSkip ?? true)
+    setGuestsEnabled(room?.guestsEnabled ?? false)
+    setGuestIdleMinutes(room?.guestIdleMinutes || 10)
     setSelectedFolders(room?.musicFolderIDs || folders.map((folder) => folder.id))
   }, [room, folders, open])
 
@@ -148,6 +152,8 @@ function RoomDialog({ open, room, folders, busy, onClose, onSave, t }) {
       musicFolderIDs: selectedFolders.map(Number),
       preloadNextTrack: preload,
       allowMemberSkip,
+      guestsEnabled,
+      guestIdleMinutes: Number(guestIdleMinutes),
     })
   }
 
@@ -184,6 +190,8 @@ function RoomDialog({ open, room, folders, busy, onClose, onSave, t }) {
           {!folders.length && <Typography variant="body2" color="textSecondary">{t('noLibraries')}</Typography>}
           <FormControlLabel control={<Checkbox color="primary" checked={preload} onChange={(event) => setPreload(event.target.checked)} />} label={t('preload')} />
           <FormControlLabel control={<Checkbox color="primary" checked={allowMemberSkip} onChange={(event) => setAllowMemberSkip(event.target.checked)} />} label={t('allowMemberSkip')} />
+          <FormControlLabel control={<Checkbox color="primary" checked={guestsEnabled} onChange={(event) => setGuestsEnabled(event.target.checked)} />} label={t('guestsEnabled')} />
+          {guestsEnabled && <TextField id="room-guest-idle" label={t('guestIdleMinutes')} type="number" value={guestIdleMinutes} onChange={(event) => setGuestIdleMinutes(event.target.value)} margin="normal" inputProps={{ min: 1, max: 20 }} helperText={t('guestsHint')} />}
         </DialogContent>
         <DialogActions>
           <Button onClick={onClose} disabled={busy}>{t('cancel')}</Button>

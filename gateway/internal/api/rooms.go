@@ -8,6 +8,10 @@ import (
 	"github.com/mythezone/navidrome-music-room/gateway/internal/domain"
 )
 
+// defaultGuestIdleMinutes is how long guests outlive their inviter's
+// playback unless the room sets otherwise.
+const defaultGuestIdleMinutes = 10
+
 type createRoomRequest struct {
 	AllowMemberSkip  *bool  `json:"allowMemberSkip,omitempty"`
 	Name             string `json:"name"`
@@ -15,6 +19,8 @@ type createRoomRequest struct {
 	PlaybackMode     string `json:"playbackMode"`
 	MusicFolderIDs   []int  `json:"musicFolderIDs"`
 	PreloadNextTrack *bool  `json:"preloadNextTrack,omitempty"`
+	GuestsEnabled    *bool  `json:"guestsEnabled,omitempty"`
+	GuestIdleMinutes int    `json:"guestIdleMinutes,omitempty"`
 }
 
 type patchRoomRequest struct {
@@ -24,6 +30,8 @@ type patchRoomRequest struct {
 	PlaybackMode     *string `json:"playbackMode,omitempty"`
 	MusicFolderIDs   *[]int  `json:"musicFolderIDs,omitempty"`
 	PreloadNextTrack *bool   `json:"preloadNextTrack,omitempty"`
+	GuestsEnabled    *bool   `json:"guestsEnabled,omitempty"`
+	GuestIdleMinutes *int    `json:"guestIdleMinutes,omitempty"`
 }
 
 func (s *Server) listRooms(w http.ResponseWriter, r *http.Request) {
@@ -99,9 +107,18 @@ func (s *Server) createRoom(w http.ResponseWriter, r *http.Request) {
 	if input.PreloadNextTrack != nil {
 		preload = *input.PreloadNextTrack
 	}
+	idleMinutes := input.GuestIdleMinutes
+	if idleMinutes == 0 {
+		idleMinutes = defaultGuestIdleMinutes
+	}
+	if idleMinutes < 1 || idleMinutes > 20 {
+		writeError(w, domain.NewError(400, "guest_idle_invalid", "Guest idle time must be between 1 and 20 minutes"))
+		return
+	}
 	room, err := s.store.CreateRoom(r.Context(), domain.Room{
 		RoomID: roomID, Name: name, OwnerUsername: session.User.Username, OwnerDisplayName: session.User.DisplayName,
 		QueueLimit: input.QueueLimit, PlaybackMode: input.PlaybackMode, MusicFolderIDs: folders, PreloadNextTrack: preload, AllowMemberSkip: allowSkip,
+		GuestsEnabled: input.GuestsEnabled != nil && *input.GuestsEnabled, GuestIdleMinutes: idleMinutes,
 	})
 	if err != nil {
 		writeError(w, err)
@@ -170,10 +187,28 @@ func (s *Server) patchRoom(w http.ResponseWriter, r *http.Request) {
 	if input.PreloadNextTrack != nil {
 		room.PreloadNextTrack = *input.PreloadNextTrack
 	}
+	wereEnabled := room.GuestsEnabled
+	if input.GuestsEnabled != nil {
+		room.GuestsEnabled = *input.GuestsEnabled
+	}
+	if input.GuestIdleMinutes != nil {
+		if *input.GuestIdleMinutes < 1 || *input.GuestIdleMinutes > 20 {
+			writeError(w, domain.NewError(400, "guest_idle_invalid", "Guest idle time must be between 1 and 20 minutes"))
+			return
+		}
+		room.GuestIdleMinutes = *input.GuestIdleMinutes
+	}
 	room, err = s.store.UpdateRoom(r.Context(), room, session.User.Username)
 	if err != nil {
 		writeError(w, err)
 		return
+	}
+	if wereEnabled && !room.GuestsEnabled {
+		// Re-enabling guests later must not bring old links back.
+		_ = s.store.RevokeGuestLinks(r.Context(), room.RoomID, session.User.Username)
+	}
+	if !room.GuestsEnabled {
+		s.endGuestsWhere(r.Context(), "guests_disabled", func(guest domain.Guest) bool { return guest.RoomID == room.RoomID })
 	}
 	s.hub.Broadcast(room.RoomID, domain.Event{Type: "room_updated", Payload: room})
 	writeJSON(w, 200, room)

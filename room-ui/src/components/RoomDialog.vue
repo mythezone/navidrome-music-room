@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref, watch } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from '../lib/i18n'
 const props = defineProps<{ open: boolean; title: string; wide?: boolean }>()
 const emit = defineEmits<{ close: [] }>()
 const { t } = useI18n()
 const dialog = ref<HTMLDialogElement>()
 let previousFocus: HTMLElement | null = null
-watch(() => props.open, open => {
+function sync(open: boolean): void {
   if (!dialog.value) return
   if (open && !dialog.value.open) {
     previousFocus = document.activeElement as HTMLElement
@@ -15,7 +15,10 @@ watch(() => props.open, open => {
     dialog.value.close()
     previousFocus?.focus()
   }
-}, { immediate: true, flush: 'post' })
+}
+watch(() => props.open, sync, { flush: 'post' })
+// A dialog mounted already open needs its element before it can show.
+onMounted(() => sync(props.open))
 onBeforeUnmount(() => { dialog.value?.close(); previousFocus?.focus() })
 </script>
 <template>

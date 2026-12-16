@@ -25,7 +25,7 @@ const settingsOpen = ref(false)
       </div>
     </div>
     <div class="header-actions">
-      <div class="mode-switcher" role="group" :aria-label="t('modeTogether')" data-testid="listening-mode-toggle">
+      <div v-if="!store.isGuest" class="mode-switcher" role="group" :aria-label="t('modeTogether')" data-testid="listening-mode-toggle">
         <button
           type="button"
           :class="['mode-switcher__btn', { active: !store.isSoloMode }]"
@@ -56,7 +56,7 @@ const settingsOpen = ref(false)
       <button v-if="!store.soloOnlySession" class="header-action" :aria-label="t('share')" @click="emit('share')"><i aria-hidden="true" class="mdi mdi-share-variant-outline" /><span>{{ t('share') }}</span></button>
       <button v-if="store.canManage" class="header-action" :aria-label="t('settings')" @click="settingsOpen = true"><i aria-hidden="true" class="mdi mdi-cog-outline" /></button>
       <a v-if="store.deepLink" class="header-action app-link" :href="store.deepLink" :aria-label="t('musicMate')"><i aria-hidden="true" class="mdi mdi-cellphone-play" /><span>MusicMate</span></a>
-      <button v-if="!store.soloOnlySession" class="user-avatar" :aria-label="t('profile')" @click="store.profileUsername = store.session?.user.username || ''">{{ (store.session?.user.displayName || store.session?.user.username || '?').slice(0, 1).toUpperCase() }}</button>
+      <button v-if="!store.soloOnlySession" class="user-avatar" :aria-label="t('profile')" @click="store.isGuest ? (store.guestCard = 'rename') : (store.profileUsername = store.session?.user.username || '')">{{ (store.session?.user.displayName || store.session?.user.username || '?').slice(0, 1).toUpperCase() }}</button>
     </div>
     <RoomSettingsDialog :open="settingsOpen" @close="settingsOpen = false" />
   </header>

@@ -13,6 +13,9 @@ import (
 )
 
 func incrementStatsTx(ctx context.Context, tx *sql.Tx, roomID, username, displayName string, delta domain.MemberStats, now time.Time) error {
+	if isGuestUsername(username) {
+		return nil
+	}
 	_, err := tx.ExecContext(ctx, `INSERT INTO member_stats
  (room_id, username, display_name, stay_seconds, requested_count, listened_count, chat_count, updated_unix_ms)
  VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -182,14 +185,14 @@ func (s *Store) Rankings(ctx context.Context, roomID, period string) (domain.Roo
 	for i, target := range []*[]domain.MemberRank{&result.Requested, &result.Listened, &result.Chat} {
 		*target = []domain.MemberRank{}
 		columns := []string{"requested_count", "listened_count", "chat_count"}
-		query := "SELECT s.username, COALESCE(m.display_name, s.display_name), s." + columns[i] + " FROM member_stats s LEFT JOIN members m ON m.room_id = s.room_id AND m.username = s.username WHERE s.room_id = ? AND s." + columns[i] + " > 0"
+		query := "SELECT s.username, COALESCE(m.display_name, s.display_name), s." + columns[i] + " FROM member_stats s LEFT JOIN members m ON m.room_id = s.room_id AND m.username = s.username WHERE s.room_id = ? AND s." + columns[i] + " > 0" + notGuest("s.username")
 		args := []any{roomID}
 		if period != "all" {
 			if i == 2 {
-				query = `SELECT c.sender_username, COALESCE(m.display_name, c.sender_display_name), COUNT(*) FROM chat_messages c LEFT JOIN members m ON m.room_id = c.room_id AND m.username = c.sender_username WHERE c.room_id = ? AND c.created_unix_ms >= ? AND c.message_type <> 'system' GROUP BY c.sender_username COLLATE NOCASE`
+				query = `SELECT c.sender_username, COALESCE(m.display_name, c.sender_display_name), COUNT(*) FROM chat_messages c LEFT JOIN members m ON m.room_id = c.room_id AND m.username = c.sender_username WHERE c.room_id = ? AND c.created_unix_ms >= ? AND c.message_type <> 'system'` + notGuest("c.sender_username") + ` GROUP BY c.sender_username COLLATE NOCASE`
 				args = append(args, since)
 			} else {
-				query = `SELECT a.username, COALESCE(m.display_name, a.username), COUNT(*) FROM security_audit a LEFT JOIN members m ON m.room_id = a.room_id AND m.username = a.username COLLATE NOCASE WHERE a.room_id = ? AND a.occurred_unix_ms >= ? AND a.action = ? GROUP BY a.username COLLATE NOCASE`
+				query = `SELECT a.username, COALESCE(m.display_name, a.username), COUNT(*) FROM security_audit a LEFT JOIN members m ON m.room_id = a.room_id AND m.username = a.username COLLATE NOCASE WHERE a.room_id = ? AND a.occurred_unix_ms >= ? AND a.action = ?` + notGuest("a.username") + ` GROUP BY a.username COLLATE NOCASE`
 				args = append(args, since, []string{"queue.added", "playback.listened"}[i])
 			}
 		}

@@ -17,7 +17,18 @@ export interface GatewaySession {
   user: NavidromeUser
   navidromeBaseURL: string
   gatewayBaseURL: string
-  pluginLeaseExpiresAt: string
+  pluginLeaseExpiresAt?: string
+  guest?: Guest
+}
+
+export interface Guest {
+  guestID: string
+  roomID: string
+  username: string
+  displayName: string
+  invitedBy: string
+  invitedByName: string
+  createdAt: string
 }
 
 export interface RoomCapabilities {
@@ -44,6 +55,8 @@ export interface Room {
   musicFolderIDs: number[]
   preloadNextTrack: boolean
   allowMemberSkip: boolean
+  guestsEnabled?: boolean
+  guestIdleMinutes?: number
   capabilities: RoomCapabilities
   onlineCount: number
   createdAt: string
@@ -64,12 +77,15 @@ export interface Member {
   roomID?: string
   username: string
   displayName: string
-  role: 'owner' | 'manager' | 'member'
+  role: 'owner' | 'manager' | 'member' | 'guest'
   active: boolean
   online: boolean
   listeningMode?: ListeningMode
   listeningStatus?: 'playing' | 'paused'
   soloTrack?: TrackRef
+  guestID?: string
+  invitedBy?: string
+  invitedByName?: string
   joinedAt: string
   lastSeenAt: string
 }
@@ -133,7 +149,7 @@ export interface RoomSnapshot {
 }
 
 export interface GatewayEvent<T = unknown> {
-  type: 'snapshot' | 'playback' | 'queue' | 'history' | 'presence' | 'room_updated' | 'pong' | 'error' | 'chat_message' | 'chat_updated' | 'wish_updated' | 'wish_deleted' | 'update_available'
+  type: 'snapshot' | 'playback' | 'queue' | 'history' | 'presence' | 'room_updated' | 'pong' | 'error' | 'chat_message' | 'chat_updated' | 'wish_updated' | 'wish_deleted' | 'update_available' | 'guest_media'
   roomID: string
   revision?: number
   serverTime: string
@@ -222,7 +238,7 @@ export interface RoomPermissions {
   canFulfillWish: boolean
 }
 
-export type RoomSettings = Pick<Room, 'name' | 'playbackMode' | 'queueLimit' | 'preloadNextTrack' | 'allowMemberSkip'>
+export type RoomSettings = Pick<Room, 'name' | 'playbackMode' | 'queueLimit' | 'preloadNextTrack' | 'allowMemberSkip' | 'guestsEnabled' | 'guestIdleMinutes'>
 export type PlaybackCommand = 'play' | 'pause' | 'seek' | 'next' | 'previous' | 'stop'
 export type Period = 'day' | 'week' | 'month' | 'year' | 'all'
 

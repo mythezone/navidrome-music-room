@@ -511,3 +511,111 @@ describe('solo listening mode, send-to-together & member listening presence', ()
     expect(store.currentTrack?.id).toBe('alice-track')
   })
 })
+
+describe('guests', () => {
+  it('joins through a guest link and plays the room from share stream URLs', async () => {
+    vi.stubGlobal('WebSocket', class extends EventTarget { static OPEN = 1; readyState = 1; close() { this.readyState = 3 } })
+    const guest = { guestID: 'g1', roomID: '0123456789abcdef0123456789abcdef', inviteID: 'i1', username: 'guest:g1', displayName: 'Sunny', invitedBy: 'listener', invitedByName: 'Listener', createdAt: '' }
+    const redeem = vi.spyOn(GatewayClient.prototype, 'redeemGuest')
+      .mockRejectedValueOnce(new GatewayError('taken', 409, 'guest_name_taken'))
+      .mockImplementation(async function (this: GatewayClient) {
+        const session = { ...gatewaySession(), user: { username: 'guest:g1', displayName: 'Sunny', adminRole: false, musicFolderIDs: [7] }, guest, room: roomSnapshot().room }
+        this.setSession(session)
+        return session
+      })
+    const media = vi.spyOn(GatewayClient.prototype, 'guestMedia').mockResolvedValue({ tracks: {} })
+    vi.spyOn(GatewayClient.prototype, 'snapshot').mockResolvedValue({ ...roomSnapshot(), self: { ...roomSnapshot().self, username: 'guest:g1', role: 'guest' } })
+    vi.spyOn(GatewayClient.prototype, 'websocketTicket').mockResolvedValue({ webSocketURL: 'ws://localhost/socket', expiresAt: '' })
+    const metadata = vi.spyOn(GatewayClient.prototype, 'guestSubsonic').mockResolvedValue({ 'subsonic-response': { status: 'ok', musicFolders: { musicFolder: [{ id: 7, name: 'Library' }] }, randomSongs: {}, albumList2: {}, artists: {}, searchResult3: {} } })
+
+    const store = useRoomStore()
+    store.configure({ roomID: '0123456789abcdef0123456789abcdef', gatewayPrefix: '/music-room', invitation: '', guestLink: 'guest-token' })
+    localStorage.setItem('nmr:guest-name:v1', 'Sunny')
+    await store.start()
+    // The link joins at once under the remembered name, falling back to a
+    // generated one when someone else holds it.
+    expect(redeem).toHaveBeenNthCalledWith(1, '0123456789abcdef0123456789abcdef', 'guest-token', 'Sunny')
+    expect(redeem).toHaveBeenNthCalledWith(2, '0123456789abcdef0123456789abcdef', 'guest-token', '')
+    expect(store.phase).toBe('ready')
+    expect(store.isGuest).toBe(true)
+    expect(store.guestCard).toBe('welcome')
+
+    vi.spyOn(GatewayClient.prototype, 'renameGuest').mockResolvedValue({ ...guest, displayName: 'Robin' })
+    expect(await store.renameGuest(' Robin ')).toBe(true)
+    expect(store.session?.user.displayName).toBe('Robin')
+    expect(localStorage.getItem('nmr:guest-name:v1')).toBe('Robin')
+    store.closeGuestCard()
+    expect(store.guestCard).toBe('')
+    expect(localStorage.getItem('nmr:guest-welcomed:v1')).toBe('1')
+    expect(metadata).toHaveBeenCalledWith('0123456789abcdef0123456789abcdef', 'getMusicFolders', expect.any(URLSearchParams))
+    expect(store.coverURL('cover-1')).toBe('')
+    const audio = document.querySelector('audio')!
+    expect(audio.getAttribute('src')).toBeNull()
+
+    media.mockResolvedValue({ tracks: { 'song-1': 'https://music.example/share/s/token-1' } })
+    store.handleEvent({ type: 'guest_media', roomID: store.roomID, serverTime: new Date().toISOString(), payload: {} })
+    await vi.waitFor(() => expect(audio.src).toBe('https://music.example/share/s/token-1'))
+
+    await store.setListeningMode('solo')
+    expect(store.isSoloMode).toBe(false)
+  })
+
+  it('lets a logged-in member through a guest link as themselves, and gives them their own', async () => {
+    vi.stubGlobal('WebSocket', class extends EventTarget { static OPEN = 1; readyState = 1; close() { this.readyState = 3 } })
+    localStorage.setItem('username', 'listener')
+    localStorage.setItem('subsonic-salt', 'abcdef')
+    localStorage.setItem('subsonic-token', '0123456789abcdef0123456789abcdef')
+    window.history.replaceState(null, '', '/music-room/join/0123456789abcdef0123456789abcdef/#guest=inviter-token')
+    const initial = roomSnapshot()
+    initial.room.guestsEnabled = true
+    vi.spyOn(GatewayClient.prototype, 'exchange').mockResolvedValue(gatewaySession())
+    vi.spyOn(GatewayClient.prototype, 'join').mockResolvedValue({ room: initial.room })
+    vi.spyOn(GatewayClient.prototype, 'snapshot').mockResolvedValue(initial)
+    vi.spyOn(GatewayClient.prototype, 'websocketTicket').mockResolvedValue({ webSocketURL: 'ws://localhost/socket', expiresAt: '' })
+    const link = vi.spyOn(GatewayClient.prototype, 'guestLink').mockResolvedValue({ guestLink: 'member-token', shareURL: 'https://music.example/music-room/join/guest/member-token' })
+    const redeem = vi.spyOn(GatewayClient.prototype, 'redeemGuest')
+    vi.spyOn(SubsonicClient.prototype, 'folders').mockResolvedValue([{ id: 7, name: 'Library' }])
+    vi.spyOn(SubsonicClient.prototype, 'browse').mockResolvedValue({ songs: [], albums: [], artists: [] })
+
+    const store = useRoomStore()
+    store.configure({ roomID: '0123456789abcdef0123456789abcdef', gatewayPrefix: '/music-room', invitation: '', guestLink: 'inviter-token' })
+    await store.start()
+    expect(store.phase).toBe('ready')
+    expect(store.isGuest).toBe(false)
+    expect(redeem).not.toHaveBeenCalled()
+    // The guest link is only offered in the share dialog, never put in the address bar.
+    expect(link).not.toHaveBeenCalled()
+    await store.loadGuestLink()
+    expect(link).toHaveBeenCalledWith('0123456789abcdef0123456789abcdef')
+    expect(store.myGuestShareURL).toBe('https://music.example/music-room/join/guest/member-token')
+    expect(window.location.hash).toBe('#guest=inviter-token')
+  })
+
+  it('ends the visit when the gateway refuses the guest, and redeems again after a stale reload', async () => {
+    vi.stubGlobal('WebSocket', class extends EventTarget { static OPEN = 1; readyState = 1; close() { this.readyState = 3 } })
+    const guest = { guestID: 'g1', roomID: '0123456789abcdef0123456789abcdef', inviteID: 'i1', username: 'guest:g1', displayName: 'Sunny', invitedBy: 'listener', invitedByName: 'Listener', createdAt: '' }
+    sessionStorage.setItem('nmr:guest-session:0123456789abcdef0123456789abcdef', JSON.stringify({ ...gatewaySession(), guest }))
+    const media = vi.spyOn(GatewayClient.prototype, 'guestMedia').mockRejectedValueOnce(new GatewayError('ended', 401, 'session_expired')).mockResolvedValue({ tracks: {} })
+    const redeem = vi.spyOn(GatewayClient.prototype, 'redeemGuest').mockImplementation(async function (this: GatewayClient) {
+      const session = { ...gatewaySession(), guest, room: roomSnapshot().room }
+      this.setSession(session)
+      return session
+    })
+    vi.spyOn(GatewayClient.prototype, 'snapshot').mockResolvedValue(roomSnapshot())
+    vi.spyOn(GatewayClient.prototype, 'websocketTicket').mockResolvedValue({ webSocketURL: 'ws://localhost/socket', expiresAt: '' })
+    vi.spyOn(GatewayClient.prototype, 'guestSubsonic').mockResolvedValue({ 'subsonic-response': { status: 'ok', musicFolders: { musicFolder: [{ id: 7, name: 'Library' }] } } })
+    localStorage.setItem('nmr:guest-welcomed:v1', '1')
+    const store = useRoomStore()
+    store.configure({ roomID: '0123456789abcdef0123456789abcdef', gatewayPrefix: '/music-room', invitation: '', guestLink: 'guest-token' })
+    await store.start()
+    // The stale session is dropped and the link redeemed again; no welcome card a second time.
+    expect(redeem).toHaveBeenCalledTimes(1)
+    expect(store.phase).toBe('ready')
+    expect(store.guestCard).toBe('')
+
+    media.mockRejectedValue(new GatewayError('ended', 403, 'guest_ended'))
+    store.handleEvent({ type: 'guest_media', roomID: store.roomID, serverTime: new Date().toISOString(), payload: {} })
+    await vi.waitFor(() => expect(store.phase).toBe('error'))
+    expect(store.errorCode).toBe('guest_ended')
+  })
+})

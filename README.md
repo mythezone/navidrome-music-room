@@ -192,6 +192,15 @@ The `.ndp` package does not listen for browser or WebSocket traffic by itself, s
 
 The gateway and Navidrome should share one public origin (`/` and `/music-room/`). This lets browsers authenticate and stream without cross-origin credential exceptions.
 
+### Optional: guests
+
+Guests listen without a Navidrome account. Each guest is bound to the member who invited them, streams the room through a Navidrome share, and leaves a set time after the room stops playing or that member closes the room page, or at once when that member leaves the room. To allow them:
+
+1. Use Navidrome 0.64.0 or later; on an older one the gateway refuses guests. Turn on Navidrome sharing (`EnableSharing = true`, or `ND_ENABLESHARING=true`) and restart Navidrome.
+2. Create a Navidrome user for guests. It must **not** be an administrator, must **not** be selected in the plugin's user list, and should have no scrobbling services linked. Guests can search and add anything this user can read, and what they add plays to them, so give it only the libraries guests may hear. A room whose music folders this user cannot read refuses guests.
+3. Set `MUSIC_ROOM_GUEST_USERNAME` and `MUSIC_ROOM_GUEST_PASSWORD` for the gateway (in `.env` for Compose, or `gateway.env` for systemd; keep that file private) and restart the gateway.
+4. When creating a room in the Admin Console (or later in its settings), enable **Allow guests** and choose how many minutes guests stay after the room stops playing or their inviter closes the room page (1–20, default 10).
+
 ## Use the room
 
 ### Create and share
@@ -225,6 +234,22 @@ Open **Chat** for member/song mentions, playable library references, quick track
 
 Open **Room Information** for listening statistics, Top DJs/Listeners/Chatters/Artists/Albums/Tracks, and the 24-hour activity clock. Periods use UTC calendar day, week, month, year or all time. Member profiles show ten progression levels and unlockable badges. **Song Wishes** lets members request missing tracks, albums or artists; managers mark them fulfilled with library resource attachments.
 
+### Guests
+
+With guests allowed, **Share** also shows each member their own guest link, `/join/guest/<code>`, beside the usual room link, which stays members-only. Anyone already signed in to Navidrome who opens a guest link joins as themselves, never as a guest, so they need to be a member of the room. Anyone else joins straight away as "guest of" that member, under the name that browser used last or a random one. On their first visit a card lets them pick a name and start listening; after that they change it from the round button at the top right. Guests hear the room, search the guest account's libraries, add songs (each guest has the same personal queue limit as a member), post wishes and chat. They cannot control playback or skip, listen solo, see artwork, or use favorites, and they have no statistics, rankings or profile. What a guest chats, wishes or queues stays attributed to their inviter.
+
+Give a guest link only to people you trust. It has no expiry or use limit, and anyone it is passed on to can join as your guest while you are in the room.
+
+A guest leaves when:
+
+- the room has not been playing with their inviter in it for the room's idle time: the inviter's room page is closed, or the room is paused or out of songs;
+- the inviter, the room owner or an administrator removes them;
+- the inviter leaves the room, is removed, or loses plugin authorization;
+- the owner or an administrator uses **Remove all guests** in room settings, or turns guests off. Either changes every member's guest token, so links shared before stop admitting guests;
+- the gateway restarts. Guest sessions are held only in memory.
+
+Removing a guest deletes their Navidrome share at once, so their next stream request fails; a track already streaming plays to its end.
+
 The room and console detect Navidrome/browser language automatically. Their language switchers save the choice as `nmr:locale` across visits.
 
 ## Can it add buttons to native song and album pages?
@@ -235,12 +260,16 @@ This project stays compatible with stock Navidrome: the embedded room page reuse
 
 ## Accounts, permissions and privacy
 
-- There are no anonymous rooms. Every listener must be an authorized Navidrome user.
+- Every member is an authorized Navidrome user. Guests, if enabled, have no account; each is bound to the member who invited them and ends a set time after the room stops playing with that member in it, or at once on removal or **Remove all guests**.
+- Guests act as one dedicated Navidrome account: they browse and search whatever it can read through a fixed set of read-only metadata calls, and add any of it to the queue. Since the room then plays it to them, guests can hear anything that account can read; limit guests by limiting the account.
+- A guest's audio comes from a Navidrome share of the room's guest playlist: the previous track, the current track and the pending queue. Guests get no artwork or lyrics.
+- Guest link codes are derived from `secrets/guest-link-key`; only their SHA-256 digests are stored. Deleting that file and restarting the gateway retires every guest link.
+- The room database keeps a record of each guest (chosen name, inviter, join and end times) and everything they posted, until the room is deleted.
 - Only a Navidrome administrator can create a room. The owner and administrators manage shared playback and members.
 - Invite tokens are random and only their SHA-256 digests are stored.
-- Music-folder access is checked when joining and requesting music. A room never borrows its owner's permissions.
+- Music-folder access is checked when joining and requesting music, for guests against the guest account. A room never borrows its owner's permissions.
 - Passwords are sent only to the same-origin Navidrome login endpoint. The gateway receives a short-lived OpenSubsonic proof, not the raw password.
-- Audio, artwork and lyrics go directly from Navidrome to each listener; the room gateway never proxies media bytes.
+- Audio, artwork and lyrics go directly from Navidrome to each member, and guest audio comes from Navidrome share URLs; the room gateway never proxies media bytes.
 - No telemetry is sent by default.
 
 Read [SECURITY.md](SECURITY.md) before an internet-facing deployment.
@@ -258,7 +287,7 @@ ${Plugins.Folder}/navidrome-music-room/room-data/
 └── logs/
 ```
 
-Back up that directory together with Navidrome. Removing the container or `.ndp` intentionally keeps room data; stop the gateway and delete this exact directory only when you want a permanent removal.
+`rooms.sqlite3` also holds guest records, and `secrets/` holds the guest link key. Back up that directory together with Navidrome. Removing the container or `.ndp` intentionally keeps room data; stop the gateway and delete this exact directory only when you want a permanent removal.
 
 ## Update and troubleshooting
 

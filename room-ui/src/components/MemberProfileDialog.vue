@@ -58,7 +58,7 @@ function leave(): void { if (window.confirm(t('confirmLeave'))) void store.leave
         </div>
       </div>
       <div v-if="liveMember?.online && liveMember.listeningMode === 'solo' && liveMember.soloTrack" class="member-solo-card member-solo-card--profile">
-        <img v-if="liveMember.soloTrack.coverArtID" :src="store.coverURL(liveMember.soloTrack.coverArtID, 96)" alt="" />
+        <img v-if="(liveMember.soloTrack.coverArtID) && !store.isGuest" :src="store.coverURL(liveMember.soloTrack.coverArtID, 96)" alt="" />
         <span v-else class="mini-art mini-art--xs"><i aria-hidden="true" class="mdi mdi-music-note" /></span>
         <div class="member-solo-card__meta">
           <button type="button" class="text-link member-solo-card__title" @click="store.actOnMemberTrack(liveMember.soloTrack)">

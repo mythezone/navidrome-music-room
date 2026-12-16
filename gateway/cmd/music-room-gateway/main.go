@@ -46,7 +46,8 @@ func run() int {
 		storage, navidrome, cfg.SessionTTL, cfg.PluginLease, cfg.ExistingGrace,
 		cfg.NavidromePublic.String(), cfg.GatewayPublic.String(),
 	)
-	roomServer, err := api.NewServer(cfg, storage, sessions, logger)
+	broker := auth.NewGuestBroker(navidrome, cfg.GuestUsername, cfg.GuestPassword)
+	roomServer, err := api.NewServer(cfg, storage, sessions, broker, logger)
 	if err != nil {
 		logger.Error("server initialization failed", "error", err)
 		return 1
@@ -65,6 +66,7 @@ func run() int {
 	}
 	go roomServer.RunClock(ctx)
 	go roomServer.RunUpdateChecker(ctx)
+	go roomServer.RunGuests(ctx)
 	serverError := make(chan error, 1)
 	go func() {
 		logger.Info("gateway listening",

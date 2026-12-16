@@ -4,6 +4,14 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/en/1.1.
 
 ## [Unreleased]
 
+### Added
+
+- Guests without a Navidrome account. Rooms opt in, and the gateway needs a dedicated non-admin guest account. Each member gets a guest link, `/join/guest/<code>`, separate from the members-only room link. Each guest is bound to that member, streams the room through a Navidrome share, and leaves a set number of minutes after the room stops playing or their inviter closes the room page, or at once when the inviter leaves the room. A visitor already signed in to Navidrome joins as themselves. Guests need Navidrome 0.64.0 or later. Schema v6 adds the guest settings and tables.
+
+### Fixed
+
+- The room page's static title and language are English (`Listen together · Navidrome`), so link previews that do not run JavaScript no longer show a Chinese title; the app still retitles the page in the visitor's language.
+
 ## [1.4.0] - 2026-12-12
 
 ### Added

@@ -27,6 +27,9 @@ type Config struct {
 	NavidromePublic     *url.URL
 	GatewayPublic       *url.URL
 	PluginPairingToken  string
+	GuestLinkKey        string
+	GuestUsername       string
+	GuestPassword       string
 	AllowedOrigins      []string
 	TrustProxy          bool
 	Version             string
@@ -82,6 +85,11 @@ func Load() (Config, error) {
 		return Config{}, fmt.Errorf("load plugin pairing token: %w", err)
 	}
 
+	guestLinkKey, err := loadOrCreateSecret("", filepath.Join(absDataDir, "secrets", "guest-link-key"))
+	if err != nil {
+		return Config{}, fmt.Errorf("load guest link key: %w", err)
+	}
+
 	webhook := strings.TrimSpace(os.Getenv("MUSIC_ROOM_UPDATE_WEBHOOK_URL"))
 	if webhook != "" {
 		parsed, err := url.Parse(webhook)
@@ -101,6 +109,9 @@ func Load() (Config, error) {
 		NavidromePublic:     public,
 		GatewayPublic:       gatewayPublic,
 		PluginPairingToken:  pairingToken,
+		GuestLinkKey:        guestLinkKey,
+		GuestUsername:       strings.TrimSpace(os.Getenv("MUSIC_ROOM_GUEST_USERNAME")),
+		GuestPassword:       os.Getenv("MUSIC_ROOM_GUEST_PASSWORD"),
 		AllowedOrigins:      splitCSV(os.Getenv("MUSIC_ROOM_ALLOWED_ORIGINS")),
 		TrustProxy:          envBool("MUSIC_ROOM_TRUST_PROXY", false),
 		Version:             envOr("MUSIC_ROOM_VERSION", "dev"),

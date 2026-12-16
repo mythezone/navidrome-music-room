@@ -7,6 +7,7 @@ import { eqFrequencies, eqPresets, prefersNativeAudio, readEq, type EqPreset } f
 import { GatewayClient, GatewayError, navidromeLogin } from '../lib/gateway'
 import { clearInvitation, readProof, storeNavidromeLogin, resourceFromURL, safeResourceURL } from '../lib/location'
 import { SubsonicClient } from '../lib/subsonic'
+import { GuestSubsonicClient } from '../lib/guestSubsonic'
 import { clamp, effectivePosition, needsHardSeek } from '../lib/sync'
 import type {
   ChatMessage, ChatPayload, ChatReference, StickerPack, RoomPermissions, UpdateNotice, RoomSettings,
@@ -39,6 +40,13 @@ type SmartMixKind = 'recent' | 'frequent' | 'random'
 const emptyCatalog = (): CatalogResults => ({ songs: [], albums: [], artists: [] })
 
 const lyricOffsetStorageKey = 'nmr:lyric-offset:v1'
+const guestNameStorageKey = 'nmr:guest-name:v1'
+// Set once a guest has seen the welcome card, so it does not come back.
+const guestWelcomedStorageKey = 'nmr:guest-welcomed:v1'
+const guestSessionStorageKey = (roomID: string) => `nmr:guest-session:${roomID}`
+export function readGuestName(): string {
+  try { return localStorage.getItem(guestNameStorageKey) || '' } catch { return '' }
+}
 function readLyricOffsets(): Record<string, number> {
   try {
     const parsed = JSON.parse(localStorage.getItem(lyricOffsetStorageKey) || '{}')
@@ -71,6 +79,10 @@ export const useRoomStore = defineStore('room', () => {
   const roomID = ref('')
   const gatewayPrefix = ref('')
   const invitation = ref('')
+  const guestLink = ref('')
+  // myGuestShareURL is this member's guest link, /join/guest/{code}; empty
+  // when the room takes no guests.
+  const myGuestShareURL = ref('')
   const listeningMode = ref<ListeningMode>('together')
   const isSoloMode = computed(() => listeningMode.value === 'solo')
   const soloOnlySession = ref(false)
@@ -184,6 +196,8 @@ export const useRoomStore = defineStore('room', () => {
 
   const room = computed<Room | null>(() => snapshot.value?.room || null)
   const self = computed<Member | null>(() => snapshot.value?.self || null)
+  const isGuest = computed(() => Boolean(session.value?.guest))
+  const canInviteGuests = computed(() => !isGuest.value && !soloOnlySession.value && Boolean(room.value?.guestsEnabled) && Boolean(self.value))
   const roomPlayback = computed<PlaybackState | null>(() => snapshot.value?.playback || null)
   const playback = computed<PlaybackState | null>(() => isSoloMode.value ? soloPlayback.value : roomPlayback.value)
   const queue = computed<QueueEntry[]>(() => isSoloMode.value ? soloQueue.value : (snapshot.value?.queue || []))
@@ -284,10 +298,11 @@ export const useRoomStore = defineStore('room', () => {
     return `musicmate://join?${query.toString()}`
   })
 
-  function configure(context: { roomID: string; gatewayPrefix: string; invitation: string; lobby?: boolean }): void {
+  function configure(context: { roomID: string; gatewayPrefix: string; invitation: string; guestLink?: string; lobby?: boolean }): void {
     roomID.value = context.roomID
     gatewayPrefix.value = context.gatewayPrefix
     invitation.value = context.invitation
+    guestLink.value = context.guestLink || ''
     lobbyMode.value = Boolean(context.lobby)
     gateway = new GatewayClient(context.gatewayPrefix)
     proof.value = readProof()
@@ -298,11 +313,140 @@ export const useRoomStore = defineStore('room', () => {
       fail(new Error(errorText('room_id_invalid')), 'room_id_invalid')
       return
     }
+    // A guest session in this tab resumes. Otherwise a Navidrome login wins:
+    // members open the same link their guests do.
+    if (roomID.value && readGuestSession() && await resumeGuest()) return
     if (!proof.value) {
-      phase.value = 'login'
+      // A guest link joins at once, under the name this browser used last.
+      if (roomID.value && guestLink.value) await joinAsGuest(readGuestName())
+      else phase.value = 'login'
       return
     }
     await enterWithProof(proof.value)
+  }
+
+  function readGuestSession(): GatewaySession | null {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(guestSessionStorageKey(roomID.value)) || 'null') as GatewaySession | null
+      return saved?.sessionToken && saved.guest ? saved : null
+    } catch { return null }
+  }
+
+  function storeGuestSession(value: GatewaySession | null): void {
+    try {
+      if (value) sessionStorage.setItem(guestSessionStorageKey(roomID.value), JSON.stringify(value))
+      else sessionStorage.removeItem(guestSessionStorageKey(roomID.value))
+    } catch { /* A reload then redeems the link again. */ }
+  }
+
+  // resumeGuest reuses this tab's guest session after a reload.
+  async function resumeGuest(): Promise<boolean> {
+    const saved = readGuestSession()
+    if (!saved || !gateway) return false
+    gateway.setSession(saved)
+    session.value = saved
+    try {
+      await enterAsGuest()
+      return true
+    } catch {
+      storeGuestSession(null)
+      gateway.clearSession()
+      session.value = null
+      return false
+    }
+  }
+
+  async function joinAsGuest(name: string): Promise<void> {
+    if (!gateway || !guestLink.value) return
+    busy.value = true
+    error.value = ''
+    errorCode.value = ''
+    try {
+      const displayName = name.trim()
+      let redeemed
+      try {
+        redeemed = await gateway.redeemGuest(roomID.value, guestLink.value, displayName)
+      } catch (cause) {
+        // A remembered name someone else now uses falls back to a generated one.
+        if (!displayName || !(cause instanceof GatewayError) || cause.code !== 'guest_name_taken') throw cause
+        redeemed = await gateway.redeemGuest(roomID.value, guestLink.value, '')
+      }
+      const { room: _room, ...guestSession } = redeemed
+      session.value = guestSession
+      storeGuestSession(guestSession)
+      await enterAsGuest()
+    } catch (cause) {
+      fail(cause, cause instanceof GatewayError ? cause.code : 'join_failed')
+    } finally {
+      busy.value = false
+    }
+  }
+
+  async function enterAsGuest(): Promise<void> {
+    if (!gateway) return
+    phase.value = 'joining'
+    subsonic = new GuestSubsonicClient(gateway, roomID.value)
+    soloOnlySession.value = false
+    listeningMode.value = 'together'
+    await refreshGuestMedia()
+    await refreshSnapshot(true)
+    await loadFoldersAndCatalog()
+    phase.value = 'ready'
+    connectRealtime()
+    startClocks()
+    scheduleSessionRefresh()
+    try { if (!localStorage.getItem(guestWelcomedStorageKey)) guestCard.value = 'welcome' } catch { guestCard.value = 'welcome' }
+  }
+
+  // guestCard is the open guest name card: 'welcome' on a first visit,
+  // 'rename' from the header, '' when closed.
+  const guestCard = ref<'' | 'welcome' | 'rename'>('')
+  function closeGuestCard(): void {
+    if (guestCard.value === 'welcome') {
+      try { localStorage.setItem(guestWelcomedStorageKey, '1') } catch { /* It shows again next visit. */ }
+    }
+    guestCard.value = ''
+  }
+  async function renameGuest(name: string): Promise<boolean> {
+    const displayName = name.trim()
+    if (!gateway || !isGuest.value || !session.value?.guest) return false
+    if (displayName === session.value.guest.displayName) return true
+    try {
+      const guest = await gateway.renameGuest(roomID.value, displayName)
+      session.value = { ...session.value, guest, user: { ...session.value.user, displayName: guest.displayName } }
+      storeGuestSession(session.value)
+      try { localStorage.setItem(guestNameStorageKey, guest.displayName) } catch { /* Name is only a convenience. */ }
+      return true
+    } catch (cause) { failTransient(cause); return false }
+  }
+  // signInInstead ends the guest visit so the person can log in as a member.
+  async function signInInstead(): Promise<void> {
+    guestCard.value = ''
+    try { await gateway?.leave(roomID.value) } catch { /* The guest ends anyway when idle. */ }
+    disconnect()
+    storeGuestSession(null)
+    gateway?.clearSession()
+    session.value = null
+    phase.value = 'login'
+  }
+
+  async function refreshGuestMedia(): Promise<void> {
+    if (!gateway || !(subsonic instanceof GuestSubsonicClient)) return
+    const media = await gateway.guestMedia(roomID.value)
+    subsonic.setStreams(media.tracks || {})
+    if (phase.value === 'ready' && playback.value?.currentTrack && loadedTrackID !== playback.value.currentTrack.id) {
+      applyAudioPlayback(playback.value, true)
+    }
+  }
+
+  function guestEnded(cause: unknown): boolean {
+    if (!isGuest.value || !(cause instanceof GatewayError) || (cause.status !== 401 && cause.status !== 403)) return false
+    storeGuestSession(null)
+    disconnect()
+    // Only the gateway's own verdict reads as an ended visit; any other refusal
+    // keeps its own message.
+    fail(cause, cause.status === 401 || cause.code === 'guest_ended' ? 'guest_ended' : cause.code)
+    return true
   }
 
   async function login(username: string, password: string): Promise<void> {
@@ -493,11 +637,18 @@ export const useRoomStore = defineStore('room', () => {
   function scheduleSessionRefresh(): void {
     if (sessionTimer !== null) window.clearTimeout(sessionTimer)
     const expiry = Date.parse(session.value?.expiresAt || '')
-    const delay = Number.isFinite(expiry) ? Math.max(30_000, expiry - Date.now() - 60_000) : 12 * 60_000
+    const delay = isGuest.value ? 10 * 60_000 : Number.isFinite(expiry) ? Math.max(30_000, expiry - Date.now() - 60_000) : 12 * 60_000
     sessionTimer = window.setTimeout(() => { void refreshSession() }, delay)
   }
 
   async function refreshSession(): Promise<void> {
+    if (isGuest.value) {
+      // Guests have no login to exchange again; any request keeps their
+      // session alive, and this one also renews their stream URLs.
+      try { await refreshGuestMedia() } catch (cause) { if (!guestEnded(cause)) failTransient(cause) }
+      scheduleSessionRefresh()
+      return
+    }
     if (!gateway || !proof.value || phase.value !== 'ready') return
     try {
       session.value = await gateway.exchange(proof.value)
@@ -1013,6 +1164,7 @@ export const useRoomStore = defineStore('room', () => {
   }
 
   async function setListeningMode(mode: ListeningMode): Promise<void> {
+    if (mode === 'solo' && isGuest.value) return
     if (mode === listeningMode.value && !(mode === 'together' && soloOnlySession.value)) return
     if (mode === 'solo') {
       listeningMode.value = 'solo'
@@ -1304,6 +1456,7 @@ export const useRoomStore = defineStore('room', () => {
       })
     }).catch((cause) => {
       if (generation !== connectionGeneration || manualDisconnect) return
+      if (guestEnded(cause)) return
       failTransient(cause)
       scheduleReconnect()
     })
@@ -1321,6 +1474,10 @@ export const useRoomStore = defineStore('room', () => {
   }
 
   function handleEvent(event: GatewayEvent): void {
+    if (event.type === 'guest_media') {
+      void refreshGuestMedia().catch((cause) => { if (!guestEnded(cause)) failTransient(cause) })
+      return
+    }
     if (event.type === 'snapshot') {
       applySnapshot(event.payload as RoomSnapshot, false)
       return
@@ -1483,6 +1640,14 @@ export const useRoomStore = defineStore('room', () => {
     }
     const changed = loadedTrackID !== track.id
     const activeListening = isSoloMode.value || isListening.value
+    if (changed && !subsonic.streamURL(track.id)) {
+      // A guest's stream URL arrives once the gateway has added the track to
+      // their share; guest_media then applies playback again.
+      currentTime.value = target
+      audioLoading.value = true
+      player.pause()
+      return
+    }
     if (changed) {
       currentTime.value = target
       loadedTrackID = track.id
@@ -1534,7 +1699,7 @@ export const useRoomStore = defineStore('room', () => {
 
   function preloadNext(state: PlaybackState): void {
     clearPreload()
-    if (!subsonic || !room.value?.preloadNextTrack || !state.nextTrack) return
+    if (!subsonic || !room.value?.preloadNextTrack || !state.nextTrack || !subsonic.streamURL(state.nextTrack.id)) return
     preloadAudio = new Audio()
     preloadAudio.preload = 'metadata'
     preloadAudio.crossOrigin = 'use-credentials'
@@ -2025,6 +2190,32 @@ export const useRoomStore = defineStore('room', () => {
     const profile = await gateway.selectBadge(roomID.value, badgeID)
     memberProfiles.value[profile.username.toLowerCase()] = profile
   }
+  // loadGuestLink fetches this member's guest link for the share dialog.
+  async function loadGuestLink(): Promise<void> {
+    let shareURL = ''
+    if (gateway && canInviteGuests.value) {
+      try { ({ shareURL } = await gateway.guestLink(roomID.value)) }
+      catch { /* The dialog then offers only the member link. */ }
+    }
+    myGuestShareURL.value = shareURL
+  }
+  function canRemoveGuest(member: Member): boolean {
+    return member.role === 'guest' && !isGuest.value && (canManage.value || sameUser(member.invitedBy || ''))
+  }
+  async function removeGuest(member: Member): Promise<void> {
+    if (!gateway || !member.guestID || !canRemoveGuest(member)) return
+    try { await gateway.removeGuest(roomID.value, member.guestID); await refreshSnapshot() }
+    catch (cause) { failTransient(cause) }
+  }
+  async function endAllGuests(): Promise<void> {
+    if (!gateway || !canManage.value) return
+    try {
+      const result = await gateway.endAllGuests(roomID.value)
+      showNotice('guestsEnded', { count: result.endedGuests })
+      await refreshSnapshot()
+      await loadGuestLink()
+    } catch (cause) { failTransient(cause) }
+  }
   async function removeMember(member: Member): Promise<void> {
     if (!gateway || !canManage.value || member.role === 'owner') return
     try { await gateway.removeMember(roomID.value, member.username); await refreshSnapshot() }
@@ -2035,6 +2226,11 @@ export const useRoomStore = defineStore('room', () => {
     try {
       await gateway.leave(roomID.value)
       disconnect()
+      if (isGuest.value) {
+        storeGuestSession(null)
+        fail(new Error(errorText('guest_left')), 'guest_left')
+        return
+      }
       window.location.assign('/app/')
     } catch (cause) { failTransient(cause) }
   }
@@ -2297,7 +2493,8 @@ export const useRoomStore = defineStore('room', () => {
     totalSongCount, allAlbums, allAlbumsLoading, allArtists, songPageItems, songPageNumber, songPageLoading, albumPopover, albumPopoverLoading, artistCoverMap,
     favorites, playlists, selectedPlaylist,
     favoritesLoading, room, self, playback, queue, history, members, currentTrack,
-    canManage, onlineCount, queueRemaining, deepLink, configure, start, login, enterRoom, startSoloFromLobby, openLobby, refreshAvailableRooms,
+    canManage, onlineCount, queueRemaining, deepLink, configure, start, login,
+    isGuest, guestLink, myGuestShareURL, guestCard, closeGuestCard, renameGuest, signInInstead, canInviteGuests, joinAsGuest, loadGuestLink, canRemoveGuest, removeGuest, endAllGuests, enterRoom, startSoloFromLobby, openLobby, refreshAvailableRooms,
     setListeningMode, adoptCurrentRoomTrackForSolo, cycleSoloRepeatMode, playSoloNow, openSendToTogether, closeSendToTogether, sendToTogether, reportPresence, actOnMemberTrack,
     refreshSnapshot, browseCatalog, searchCatalog, selectCatalogSection, returnToCatalog, loadSongPage, loadRandomLuckySongs,
     openAlbum, openArtist, openAlbumPopover, closeAlbumPopover, openCatalogPlaylist, openSmartMix, queueSmartMix, loadFavorites,

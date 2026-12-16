@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"net/http"
 	"net/url"
 	"strings"
@@ -139,6 +140,10 @@ func (s *Server) redeemInvite(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	if session.Guest != nil {
+		writeError(w, domain.NewError(403, "guest_forbidden", "Guests cannot redeem member invitations"))
+		return
+	}
 	if err := s.sessions.RequireFreshLease(r.Context()); err != nil {
 		writeError(w, err)
 		return
@@ -208,6 +213,7 @@ func (s *Server) removeMember(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.hub.KickUser(room.RoomID, username)
+	s.endInviterGuests(r.Context(), room.RoomID, username, "inviter_removed")
 	members, _ := s.membersWithPresence(r, room.RoomID)
 	s.hub.Broadcast(room.RoomID, domain.Event{Type: "presence", Payload: map[string]any{"members": members}})
 	w.WriteHeader(http.StatusNoContent)
@@ -217,6 +223,10 @@ func (s *Server) joinRoom(w http.ResponseWriter, r *http.Request) {
 	session, _, err := s.session(r)
 	if err != nil {
 		writeError(w, err)
+		return
+	}
+	if session.Guest != nil {
+		writeError(w, domain.NewError(403, "guest_forbidden", "Guests join through their invitation"))
 		return
 	}
 	roomID := r.PathValue("room_id")
@@ -250,11 +260,17 @@ func (s *Server) leaveRoom(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	if session.Guest != nil {
+		s.endGuest(r.Context(), session.Guest.GuestID, "left")
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	if err := s.store.LeaveRoom(r.Context(), room.RoomID, session.User.Username); err != nil {
 		writeError(w, err)
 		return
 	}
 	s.hub.KickUser(room.RoomID, session.User.Username)
+	s.endInviterGuests(r.Context(), room.RoomID, session.User.Username, "inviter_left")
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -293,7 +309,12 @@ func (s *Server) updatePresence(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) membersWithPresence(r *http.Request, roomID string) ([]domain.Member, error) {
-	members, err := s.store.ListMembers(r.Context(), roomID)
+	return s.roomMembers(r.Context(), roomID)
+}
+
+// roomMembers lists members with presence, followed by live guests.
+func (s *Server) roomMembers(ctx context.Context, roomID string) ([]domain.Member, error) {
+	members, err := s.store.ListMembers(ctx, roomID)
 	if err != nil {
 		return nil, err
 	}
@@ -314,7 +335,7 @@ func (s *Server) membersWithPresence(r *http.Request, roomID string) ([]domain.M
 			members[index].ListeningMode = "together"
 		}
 	}
-	return members, nil
+	return append(members, s.guestMembers(roomID)...), nil
 }
 
 func (s *Server) inviteLinks(roomID, token string) (string, string) {

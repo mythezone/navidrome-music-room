@@ -79,7 +79,7 @@ func (s *Server) playback(w http.ResponseWriter, r *http.Request) {
 			writeError(w, err)
 			return
 		}
-		if requireManager(session, room) != nil && !room.AllowMemberSkip && !(current.CurrentTrack != nil && domain.EqualUsername(current.Contributor, session.User.Username)) {
+		if session.Guest != nil || requireManager(session, room) != nil && !room.AllowMemberSkip && !(current.CurrentTrack != nil && domain.EqualUsername(current.Contributor, session.User.Username)) {
 			writeError(w, domain.NewError(403, "skip_permission_required", "Skipping requires permission or contribution of the current track"))
 			return
 		}
@@ -92,7 +92,7 @@ func (s *Server) playback(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	state, err := s.store.ApplyPlayback(r.Context(), room.RoomID, input.Command, input.PositionSeconds, input.ExpectedRevision, session.User.Username, s.hub.OnlineUsers(room.RoomID))
+	state, err := s.store.ApplyPlayback(r.Context(), room.RoomID, input.Command, input.PositionSeconds, input.ExpectedRevision, session.User.Username, s.withoutGuests(s.hub.OnlineUsers(room.RoomID)))
 	if err != nil {
 		writeError(w, err)
 		return
@@ -140,7 +140,13 @@ func (s *Server) enqueueTrack(w http.ResponseWriter, r *http.Request, session do
 		writeError(w, domain.NewError(403, "library_access_required", "Track is outside the room or user music folders"))
 		return
 	}
-	track, err := s.sessions.ValidateTrack(r.Context(), session, ref)
+	var track domain.NavidromeTrackRef
+	var err error
+	if session.Guest != nil {
+		track, err = s.broker.ValidateTrack(r.Context(), ref)
+	} else {
+		track, err = s.sessions.ValidateTrack(r.Context(), session, ref)
+	}
 	if err != nil {
 		writeError(w, err)
 		return
@@ -251,13 +257,20 @@ func (s *Server) issueWebSocketTicket(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	if _, err := s.store.ActiveMember(r.Context(), roomID, session.User.Username); err != nil {
-		writeError(w, err)
-		return
-	}
-	if err := requireLibraryAccess(session.User, room); err != nil {
-		writeError(w, err)
-		return
+	if session.Guest != nil {
+		if _, err := s.guestRoomMember(session, roomID); err != nil {
+			writeError(w, err)
+			return
+		}
+	} else {
+		if _, err := s.store.ActiveMember(r.Context(), roomID, session.User.Username); err != nil {
+			writeError(w, err)
+			return
+		}
+		if err := requireLibraryAccess(session.User, room); err != nil {
+			writeError(w, err)
+			return
+		}
 	}
 	ticket, expiresAt, err := s.tickets.Issue(token, roomID)
 	if err != nil {
@@ -291,12 +304,13 @@ func (s *Server) webSocket(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	member, err := s.store.ActiveMember(r.Context(), roomID, session.User.Username)
-	if err != nil {
-		writeError(w, err)
-		return
+	var member domain.Member
+	if session.Guest != nil {
+		member, err = s.guestRoomMember(session, roomID)
+	} else if member, err = s.store.ActiveMember(r.Context(), roomID, session.User.Username); err == nil {
+		err = requireLibraryAccess(session.User, room)
 	}
-	if err := requireLibraryAccess(session.User, room); err != nil {
+	if err != nil {
 		writeError(w, err)
 		return
 	}
@@ -341,6 +355,7 @@ func (s *Server) buildSnapshot(ctx context.Context, session domain.Session, room
 	}
 	room.OnlineCount = len(online)
 	applyPresenceToMember(&self)
+	members = append(members, s.guestMembers(room.RoomID)...)
 	queue, err := s.store.ListQueue(ctx, room.RoomID)
 	if err != nil {
 		return domain.Snapshot{}, err
@@ -354,8 +369,8 @@ func (s *Server) buildSnapshot(ctx context.Context, session domain.Session, room
 		return domain.Snapshot{}, err
 	}
 
-	canManage := session.User.Admin || domain.EqualUsername(session.User.Username, room.OwnerUsername)
-	canSkip := canManage || room.AllowMemberSkip || (playback.CurrentTrack != nil && domain.EqualUsername(playback.Contributor, session.User.Username))
+	canManage := session.Guest == nil && (session.User.Admin || domain.EqualUsername(session.User.Username, room.OwnerUsername))
+	canSkip := session.Guest == nil && (canManage || room.AllowMemberSkip || (playback.CurrentTrack != nil && domain.EqualUsername(playback.Contributor, session.User.Username)))
 	var notice *domain.UpdateNotice
 	if session.User.Admin {
 		channel := "stable"

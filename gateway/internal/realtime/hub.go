@@ -29,7 +29,12 @@ type Hub struct {
 	emptyDelay  time.Duration
 	onEmpty     emptyRoomCallback
 	logger      *slog.Logger
+	observer    func(roomID string, event domain.Event)
 }
+
+// SetObserver registers a callback for every room broadcast. Set it before
+// serving; it must not block.
+func (h *Hub) SetObserver(observer func(roomID string, event domain.Event)) { h.observer = observer }
 
 func NewHub(delay time.Duration, onEmpty emptyRoomCallback, logger *slog.Logger) *Hub {
 	return &Hub{
@@ -108,6 +113,9 @@ func (h *Hub) Serve(ctx context.Context, roomID, username string, connection *we
 func (h *Hub) Broadcast(roomID string, event domain.Event) {
 	event.RoomID = roomID
 	event.ServerTime = time.Now().UTC()
+	if h.observer != nil {
+		h.observer(roomID, event)
+	}
 	h.mu.RLock()
 	clients := make([]*client, 0, len(h.rooms[roomID]))
 	for item := range h.rooms[roomID] {

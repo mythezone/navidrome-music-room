@@ -32,6 +32,7 @@ browser suite. Neither bitmap is shipped as application UI.
 - Admin/owner play, pause, seek, and previous-track controls affect the room.
   Member play/pause affects local listening. Next-track uses `canSkip`: managers,
   any member when `allowMemberSkip` is on, or the current track's contributor.
+  Guests never skip.
 - Clicking artwork opens an immersive fullscreen layout. Lyrics follow the
   current LRC line and can expand into a lyrics-focused view; Escape exits the
   immersive view. A five-band EQ offers presets and custom gains on supported
@@ -68,8 +69,25 @@ choice in `nmr:locale`. API error codes are translated with a safe generic fallb
   and selection of an unlocked badge.
 - `RoomSettingsDialog`: manager-editable room settings, including member skip.
 - `RoomDialog` and `ShareDialog`: shared accessible modal behavior and invitations.
+  When the room allows guests, `ShareDialog` adds a Guest link section with the
+  member's own `/join/guest/{code}` link and the grace period.
+- `GuestCard`: a guest's one-time welcome (room name, inviter, editable generated
+  name, Start listening, and "I have an account") and later renames.
 - `LanguageSelector`, `SongList`, `TrackActions`, and `TrackLinks`: shared language,
   library-list, queue/chat action, and artist/album navigation controls.
+
+## Guest mode
+
+A guest session (`session.guest` set) shows the same room with these limits:
+
+- Together listening only: no mode switcher and no Solo.
+- Tabs: no Favorites; Catalog reads through the gateway's guest metadata calls.
+- No artwork anywhere and no lyrics; tiles fall back to the mini-art icon.
+- The header avatar opens `GuestCard` to rename. Guests cannot open profiles,
+  remove anyone but themselves, or change settings.
+- Members see guests in Room Information as "Guest of {name}", removable by the
+  inviter and managers; guests have no profile, statistics or rankings entry.
+- Room settings carry Allow guests, the grace period and Remove all guests.
 
 The screen must not add marketing copy, analytics, unrelated navigation, or a
 second Navidrome shell.

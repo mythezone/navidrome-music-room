@@ -14,7 +14,7 @@ import (
 const roomColumns = `
 r.room_id, r.name, r.owner_username, r.owner_display_name, r.status,
 r.queue_limit, r.playback_mode, r.music_folder_ids_json, r.preload_next_track, r.allow_member_skip,
-r.created_unix_ms, r.updated_unix_ms`
+r.guests_enabled, r.guest_idle_minutes, r.guest_link_epoch, r.created_unix_ms, r.updated_unix_ms`
 
 type scanner interface{ Scan(...any) error }
 
@@ -25,7 +25,8 @@ func scanRoom(row scanner) (domain.Room, error) {
 	var created, updated int64
 	err := row.Scan(
 		&room.RoomID, &room.Name, &room.OwnerUsername, &room.OwnerDisplayName, &room.Status,
-		&room.QueueLimit, &room.PlaybackMode, &foldersJSON, &preload, &room.AllowMemberSkip, &created, &updated,
+		&room.QueueLimit, &room.PlaybackMode, &foldersJSON, &preload, &room.AllowMemberSkip,
+		&room.GuestsEnabled, &room.GuestIdleMinutes, &room.GuestLinkEpoch, &created, &updated,
 	)
 	if err != nil {
 		return domain.Room{}, err
@@ -60,11 +61,12 @@ func (s *Store) CreateRoom(ctx context.Context, room domain.Room) (domain.Room, 
 	if _, err = tx.ExecContext(ctx, `
 INSERT INTO rooms(
     room_id, name, owner_username, owner_display_name, status, queue_limit, playback_mode,
-    music_folder_ids_json, preload_next_track, allow_member_skip, created_unix_ms, updated_unix_ms
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    music_folder_ids_json, preload_next_track, allow_member_skip, guests_enabled, guest_idle_minutes,
+    created_unix_ms, updated_unix_ms
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		room.RoomID, room.Name, room.OwnerUsername, room.OwnerDisplayName, room.Status,
 		room.QueueLimit, room.PlaybackMode, string(foldersJSON), boolInt(room.PreloadNextTrack), boolInt(room.AllowMemberSkip),
-		unixMillis(now), unixMillis(now),
+		boolInt(room.GuestsEnabled), room.GuestIdleMinutes, unixMillis(now), unixMillis(now),
 	); err != nil {
 		_ = tx.Rollback()
 		return domain.Room{}, err
@@ -129,9 +131,10 @@ func (s *Store) UpdateRoom(ctx context.Context, room domain.Room, actor string) 
 	now := time.Now().UTC()
 	result, err := s.db.ExecContext(ctx, `
 UPDATE rooms SET name = ?, queue_limit = ?, playback_mode = ?, music_folder_ids_json = ?,
-    preload_next_track = ?, allow_member_skip = ?, updated_unix_ms = ?
+    preload_next_track = ?, allow_member_skip = ?, guests_enabled = ?, guest_idle_minutes = ?, updated_unix_ms = ?
 WHERE room_id = ?`, room.Name, room.QueueLimit, room.PlaybackMode, string(foldersJSON),
-		boolInt(room.PreloadNextTrack), boolInt(room.AllowMemberSkip), unixMillis(now), room.RoomID)
+		boolInt(room.PreloadNextTrack), boolInt(room.AllowMemberSkip), boolInt(room.GuestsEnabled), room.GuestIdleMinutes,
+		unixMillis(now), room.RoomID)
 	if err != nil {
 		return domain.Room{}, err
 	}
@@ -143,6 +146,22 @@ WHERE room_id = ?`, room.Name, room.QueueLimit, room.PlaybackMode, string(folder
 	room.Capabilities = domain.FreeCapabilities()
 	_ = s.Audit(ctx, actor, room.RoomID, "room.updated", nil)
 	return room, nil
+}
+
+// RevokeGuestLinks invalidates every member's guest link for the room.
+func (s *Store) RevokeGuestLinks(ctx context.Context, roomID, actor string) error {
+	result, err := s.db.ExecContext(ctx, "UPDATE rooms SET guest_link_epoch = guest_link_epoch + 1 WHERE room_id = ?", roomID)
+	if err != nil {
+		return err
+	}
+	if count, _ := result.RowsAffected(); count == 0 {
+		return domain.NewError(404, "room_not_found", "Room was not found")
+	}
+	if _, err := s.db.ExecContext(ctx, "DELETE FROM guest_links WHERE room_id = ?", roomID); err != nil {
+		return err
+	}
+	_ = s.Audit(ctx, actor, roomID, "guest_links.revoked", nil)
+	return nil
 }
 
 func (s *Store) SetRoomStatus(ctx context.Context, roomID, status, actor string) (domain.Room, error) {
@@ -318,3 +337,22 @@ VALUES (?, ?, ?, ?, ?)`, unixMillis(time.Now().UTC()), username, roomID, action,
 }
 
 func NormalizeName(value string) string { return strings.Join(strings.Fields(value), " ") }
+
+// SaveGuestLink records which member a guest link code belongs to. Only the
+// code's hash is stored; the gateway can derive the code again.
+func (s *Store) SaveGuestLink(ctx context.Context, codeHash, roomID, username string, epoch int64) error {
+	_, err := s.db.ExecContext(ctx, `
+INSERT OR IGNORE INTO guest_links(code_hash, room_id, username, epoch, created_unix_ms) VALUES (?, ?, ?, ?, ?)`,
+		codeHash, roomID, username, epoch, unixMillis(time.Now().UTC()))
+	return err
+}
+
+// GuestLink returns the room, member and epoch a guest link code was made for.
+func (s *Store) GuestLink(ctx context.Context, codeHash string) (roomID, username string, epoch int64, err error) {
+	err = s.db.QueryRowContext(ctx, "SELECT room_id, username, epoch FROM guest_links WHERE code_hash = ?", codeHash).
+		Scan(&roomID, &username, &epoch)
+	if isNotFound(err) {
+		err = domain.NewError(404, "guest_link_invalid", "Guest link is invalid")
+	}
+	return roomID, username, epoch, err
+}

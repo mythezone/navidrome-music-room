@@ -1,0 +1,82 @@
+{
+  "redeem": {
+    "request": {
+      "roomID": "7f3b8ed58db14fd689217c177cbca60e",
+      "link": "u0Jq3m6vYk",
+      "displayName": ""
+    },
+    "response": {
+      "sessionToken": "opaque-guest-session",
+      "expiresAt": "2026-11-18T12:00:00Z",
+      "user": {
+        "username": "guest:9a1c0e2f4b6d48a0b2c4d6e8f0a1b3c5",
+        "displayName": "sunny-otter-42",
+        "adminRole": false,
+        "musicFolderIDs": [
+          1
+        ]
+      },
+      "guest": {
+        "guestID": "9a1c0e2f4b6d48a0b2c4d6e8f0a1b3c5",
+        "roomID": "7f3b8ed58db14fd689217c177cbca60e",
+        "username": "guest:9a1c0e2f4b6d48a0b2c4d6e8f0a1b3c5",
+        "displayName": "sunny-otter-42",
+        "invitedBy": "alice",
+        "invitedByName": "Alice",
+        "createdAt": "2026-11-18T10:00:00Z"
+      },
+      "room": {
+        "roomID": "7f3b8ed58db14fd689217c177cbca60e",
+        "name": "Friday Listening",
+        "ownerUsername": "admin",
+        "ownerDisplayName": "Admin",
+        "status": "open",
+        "queueLimit": 20,
+        "playbackMode": "fifo",
+        "musicFolderIDs": [
+          1
+        ],
+        "preloadNextTrack": true,
+        "capabilities": {
+          "chat": true,
+          "stickers": true,
+          "statistics": true,
+          "rankings": true,
+          "achievements": true,
+          "uploads": false,
+          "onlineSources": false,
+          "invites": true,
+          "queue": true,
+          "history": true
+        },
+        "onlineCount": 1,
+        "createdAt": "2026-09-01T10:00:00Z",
+        "updatedAt": "2026-09-01T10:00:00Z",
+        "allowMemberSkip": true,
+        "guestsEnabled": true,
+        "guestIdleMinutes": 10
+      },
+      "navidromeBaseURL": "https://music.example.test",
+      "gatewayBaseURL": "https://music.example.test/music-room"
+    }
+  },
+  "member": {
+    "username": "guest:9a1c0e2f4b6d48a0b2c4d6e8f0a1b3c5",
+    "displayName": "sunny-otter-42",
+    "role": "guest",
+    "active": true,
+    "online": true,
+    "listeningMode": "together",
+    "guestID": "9a1c0e2f4b6d48a0b2c4d6e8f0a1b3c5",
+    "invitedBy": "alice",
+    "invitedByName": "Alice",
+    "joinedAt": "2026-11-18T10:00:00Z",
+    "lastSeenAt": "2026-11-18T10:00:00Z"
+  },
+  "media": {
+    "roomID": "7f3b8ed58db14fd689217c177cbca60e",
+    "tracks": {
+      "track-1": "https://music.example.test/share/s/eyJhbGciOiJIUzI1NiJ9.eyJpZCI6InRyYWNrLTEifQ.signature"
+    }
+  }
+}

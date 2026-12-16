@@ -2,13 +2,20 @@
 
 `openapi.yaml` is the normative REST contract. JSON files in `fixtures/` are golden payloads used by gateway and MusicMate compatibility tests.
 
-The event names intentionally preserve the existing FAIO room vocabulary: `snapshot`, `playback`, `queue`, `history`, `presence`, `room_updated`, `chat_message`, `chat_updated`, `wish_updated`, `wish_deleted`, `update_available`, and `error`. Navidrome payloads replace FAIO file URLs with `NavidromeTrackRef`; clients must obtain media from Navidrome using their own credentials.
+The event names intentionally preserve the existing FAIO room vocabulary: `snapshot`, `playback`, `queue`, `history`, `presence`, `room_updated`, `chat_message`, `chat_updated`, `wish_updated`, `wish_deleted`, `update_available`, `guest_media`, and `error`. Navidrome payloads replace FAIO file URLs with `NavidromeTrackRef`; members obtain media from Navidrome using their own credentials, and guests from the share stream URLs that `GET /rooms/{id}/guest/media` returns.
 
 Contract changes follow semantic versioning. Removing a field or changing its meaning requires a new `/api/v2` namespace.
 
 The fixtures cover the room address, authoritative snapshot, WebSocket events,
 revision conflicts, chat pages, wishes, update notices, current capabilities, and
-paired-version readiness payloads.
+paired-version readiness payloads. `guests.json` covers guest redemption, a guest's
+member entry and the guest media map.
+
+Guests are additive for existing clients. A client must accept `role: "guest"` and the
+optional `guestID`, `invitedBy` and `invitedByName` fields on `Member`, and the `Room`
+fields `guestsEnabled` and `guestIdleMinutes`. It may ignore the `guest_media` event,
+which only guest sockets receive, and may show guest members read-only, with no profile.
+Guest usernames are `guest:` followed by the guest ID and never match a Navidrome user.
 
 The v1.2 community endpoints require active membership. Chat references use
 `{kind, id, title, artist?}`; wish resources use `{title, url}` with HTTP(S) URLs.

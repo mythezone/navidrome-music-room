@@ -31,7 +31,7 @@ export class SubsonicClient {
     private readonly proof: NavidromeProof,
   ) {}
 
-  private url(method: string, parameters: Record<string, string | number | undefined> = {}): URL {
+  protected url(method: string, parameters: Record<string, string | number | undefined> = {}): URL {
     const endpoint = new URL(`${this.baseURL.replace(/\/$/, '')}/rest/${method}.view`)
     const query = new URLSearchParams({
       u: this.proof.username,
@@ -48,7 +48,7 @@ export class SubsonicClient {
     return endpoint
   }
 
-  private async request(method: string, parameters: Record<string, string | number | undefined> = {}): Promise<Record<string, any>> {
+  protected async request(method: string, parameters: Record<string, string | number | undefined> = {}): Promise<Record<string, any>> {
     const response = await fetch(this.url(method, parameters), {
       headers: { Accept: 'application/json' },
       credentials: 'same-origin',

@@ -4,6 +4,7 @@ import type {
   RoomRankings, RoomStatistics, RoomWish, StickerPack, WishPayload, WishFulfillment,
   GatewayErrorBody,
   GatewaySession,
+  Guest,
   HistoryEntry,
   NavidromeProof,
   PlaybackState,
@@ -52,6 +53,44 @@ export class GatewayClient {
 
   clearSession(): void {
     this.session = null
+  }
+
+  setSession(session: GatewaySession): void {
+    this.session = session
+  }
+
+  async redeemGuest(roomID: string, link: string, displayName: string): Promise<GatewaySession & { room: Room }> {
+    const session = await this.request<GatewaySession & { room: Room }>('/guests/redeem', {
+      method: 'POST',
+      body: { roomID, link, displayName },
+      authenticated: false,
+    })
+    this.session = session
+    return session
+  }
+
+  guestMedia(roomID: string): Promise<{ tracks: Record<string, string> }> {
+    return this.request(`/rooms/${encodeURIComponent(roomID)}/guest/media`)
+  }
+
+  guestSubsonic(roomID: string, method: string, parameters: URLSearchParams): Promise<Record<string, any>> {
+    return this.request(`/rooms/${encodeURIComponent(roomID)}/guest/subsonic/${encodeURIComponent(method)}?${parameters}`)
+  }
+
+  guestLink(roomID: string): Promise<{ guestLink: string; shareURL: string }> {
+    return this.request(`/rooms/${encodeURIComponent(roomID)}/guest-link`)
+  }
+
+  renameGuest(roomID: string, displayName: string): Promise<Guest> {
+    return this.request(`/rooms/${encodeURIComponent(roomID)}/guest/name`, { method: 'PUT', body: { displayName } })
+  }
+
+  removeGuest(roomID: string, guestID: string): Promise<void> {
+    return this.request(`/rooms/${encodeURIComponent(roomID)}/guests/${encodeURIComponent(guestID)}`, { method: 'DELETE' })
+  }
+
+  endAllGuests(roomID: string): Promise<{ endedGuests: number }> {
+    return this.request(`/rooms/${encodeURIComponent(roomID)}/guests`, { method: 'DELETE' })
   }
 
   async exchange(proof: NavidromeProof): Promise<GatewaySession> {

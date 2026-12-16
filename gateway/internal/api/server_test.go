@@ -28,11 +28,16 @@ type apiFixture struct {
 	pairing           string
 	navidromeInternal string
 	api               *Server
+	guestNavidrome    *fakeGuestNavidrome
 }
 
 func newAPIFixture(t *testing.T) apiFixture {
 	t.Helper()
+	guestNavidrome := newFakeGuestNavidrome()
 	navidrome := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if guestNavidrome.handle(w, r) {
+			return
+		}
 		username := r.URL.Query().Get("u")
 		admin := username == "admin"
 		w.Header().Set("Content-Type", "application/json")
@@ -56,20 +61,21 @@ func newAPIFixture(t *testing.T) apiFixture {
 	cfg := config.Config{
 		ListenAddress: ":0", DataDir: dir, DatabasePath: filepath.Join(dir, "rooms.sqlite3"),
 		NavidromeInternal: internal, NavidromePublic: navidromePublic, GatewayPublic: gatewayPublic,
-		PluginPairingToken: pairing, Version: "test", ReleaseRepository: "mythezone/navidrome-music-room",
+		PluginPairingToken: pairing, GuestLinkKey: "test-guest-link-key-0123456789abcdef", Version: "test", ReleaseRepository: "mythezone/navidrome-music-room",
 		CosignBinary: "cosign", SigstoreTrustedRoot: filepath.Join(dir, "trusted-root.json"),
 		UpdateIdentity: "https://github.com/mythezone/navidrome-music-room/.github/workflows/release.yml@refs/tags/.*",
 		PluginLease:    90 * time.Second, ExistingGrace: time.Minute, SessionTTL: 15 * time.Minute,
 		WebSocketTicketTTL: time.Minute, EmptyRoomPauseDelay: 15 * time.Second,
 	}
 	sessions := auth.NewSessionManager(storage, auth.NewNavidromeClient(internal), cfg.SessionTTL, cfg.PluginLease, cfg.ExistingGrace, navidromePublic.String(), gatewayPublic.String())
-	server, err := NewServer(cfg, storage, sessions, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	broker := auth.NewGuestBroker(auth.NewNavidromeClient(internal), fakeGuestUsername, "guest-password")
+	server, err := NewServer(cfg, storage, sessions, broker, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}
 	httpServer := httptest.NewServer(server.Handler())
 	t.Cleanup(httpServer.Close)
-	fixture := apiFixture{server: httpServer, store: storage, pairing: pairing, navidromeInternal: internal.String(), api: server}
+	fixture := apiFixture{server: httpServer, store: storage, pairing: pairing, navidromeInternal: internal.String(), api: server, guestNavidrome: guestNavidrome}
 	fixture.syncPlugin(t)
 	return fixture
 }
@@ -199,7 +205,7 @@ func TestRoomUIIsEmbeddedAndStreamsAssetsWithStrictHeaders(t *testing.T) {
 	response := fixture.request(t, http.MethodGet, "/join/"+roomID+"/", nil, "")
 	body := readBody(response)
 	response.Body.Close()
-	if response.StatusCode != http.StatusOK || !strings.Contains(body, "一起听歌 · Navidrome") {
+	if response.StatusCode != http.StatusOK || !strings.Contains(body, "<title>Listen together · Navidrome</title>") {
 		t.Fatalf("embedded room UI failed: status=%d body=%s", response.StatusCode, body)
 	}
 	csp := response.Header.Get("Content-Security-Policy")
@@ -233,7 +239,7 @@ func TestRoomLobbyRootServesEmbeddedClientAndAssets(t *testing.T) {
 	response := fixture.request(t, http.MethodGet, "/", nil, "")
 	body := readBody(response)
 	response.Body.Close()
-	if response.StatusCode != http.StatusOK || !strings.Contains(body, "一起听歌 · Navidrome") {
+	if response.StatusCode != http.StatusOK || !strings.Contains(body, "<title>Listen together · Navidrome</title>") {
 		t.Fatalf("root lobby UI failed: status=%d body=%s", response.StatusCode, body)
 	}
 	marker := `src="./assets/`

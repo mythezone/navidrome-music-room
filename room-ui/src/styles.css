@@ -1111,3 +1111,9 @@ progress { width: 100%; height: 7px; accent-color: var(--cyan); }
   .catalog-panel__header-actions { justify-content: flex-start; }
   .catalog-tonal-btn span { font-size: 11px; }
 }
+
+.guest-share { display: grid; gap: 10px; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+.guest-share h3 { margin: 0; font-size: 14px; }
+.guest-share .secondary-button { justify-self: start; }
+.share-link { display: grid; gap: 10px; }
+.share-link .secondary-button { justify-self: start; }
