@@ -5,7 +5,7 @@ GOPROXY ?= https://proxy.golang.org,direct
 .PHONY: test frontend race vet plugin build validate-plugin validate-openapi validate-compose clean
 
 test: frontend
-	docker run --rm -e GOPROXY=$(GOPROXY) -v navidrome_music_room_go_cache:/go/pkg/mod -v $(CURDIR)/gateway:/src -w /src $(GO_IMAGE) sh -c 'go test ./...'
+	docker run --rm -e GOPROXY=$(GOPROXY) -v navidrome_music_room_go_cache:/go/pkg/mod -v $(CURDIR):/src -w /src/gateway $(GO_IMAGE) sh -c 'go test ./...'
 	docker run --rm -e GOPROXY=$(GOPROXY) -v navidrome_music_room_go_cache:/go/pkg/mod -v $(CURDIR)/plugin:/src -w /src $(GO_IMAGE) sh -c 'go test ./...'
 
 frontend:
@@ -19,10 +19,10 @@ frontend:
 	npm --prefix room-ui run build
 
 race:
-	docker run --rm -e GOPROXY=$(GOPROXY) -v navidrome_music_room_go_cache:/go/pkg/mod -v $(CURDIR)/gateway:/src -w /src $(GO_IMAGE) sh -c 'go test -race ./...'
+	docker run --rm -e GOPROXY=$(GOPROXY) -v navidrome_music_room_go_cache:/go/pkg/mod -v $(CURDIR):/src -w /src/gateway $(GO_IMAGE) sh -c 'go test -race ./...'
 
 vet:
-	docker run --rm -e GOPROXY=$(GOPROXY) -v navidrome_music_room_go_cache:/go/pkg/mod -v $(CURDIR)/gateway:/src -w /src $(GO_IMAGE) sh -c 'go vet ./...'
+	docker run --rm -e GOPROXY=$(GOPROXY) -v navidrome_music_room_go_cache:/go/pkg/mod -v $(CURDIR):/src -w /src/gateway $(GO_IMAGE) sh -c 'go vet ./...'
 
 plugin:
 	mkdir -p dist

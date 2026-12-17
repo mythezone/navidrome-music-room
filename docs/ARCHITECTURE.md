@@ -91,6 +91,57 @@ counted once per connected username per room, even with multiple sockets. Ten
 levels combine presence minutes and participation counters; badges and unlock
 times are derived from those counters and supporting history/audit records.
 
+## Guests
+
+Guests are opt-in per room and require a gateway guest account
+(`MUSIC_ROOM_GUEST_USERNAME`/`MUSIC_ROOM_GUEST_PASSWORD`, a non-admin Navidrome user
+outside the plugin allowlist). Each member has a guest link, `/join/guest/{code}`,
+separate from the members-only room link. The code is ten base62 characters of an HMAC
+of the room, the member and the room's `guest_link_epoch`, keyed by
+`secrets/guest-link-key` in the data directory. `guest_links` maps each code's SHA-256
+to its room, member and epoch, so the link can redirect to the room with the code as
+`#guest=`. Signed-in visitors ignore the code; a visitor
+with no login redeems it at `/guests/redeem`, which creates an in-memory guest bound to
+that member. Ending all guests or turning guests off bumps the epoch, which changes
+every member's token. Guest sessions live only in memory; `room_guests` keeps a record
+of each guest (synthetic username, name, inviter, joined and ended times), so chat,
+wishes, queue entries and history written under a guest's username stay attributable
+to the inviter. A gateway restart ends every guest and deletes the shares and playlists
+it finds from an earlier run.
+
+Media: the gateway keeps one playlist per room while it has guests, owned by the guest account, holding
+the previous track, the current track and the pending queue. Each guest gets a
+Navidrome share of it. Queue and playback broadcasts mark the room for a playlist
+sync; when its tracks change the gateway sends `guest_media`, and guests fetch fresh
+share stream URLs from `/rooms/{id}/guest/media`. Navidrome resolves a playlist share's
+tracks on every stream request, so a track dropped from the playlist stops streaming.
+Metadata: guests call `/rooms/{id}/guest/subsonic/{method}`, which forwards a fixed set
+of read-only OpenSubsonic methods as the guest account.
+
+Liveness: every five seconds the gateway checks each inviter. An inviter is live while
+the room plays and their room page is connected, in any listening mode. After the
+room's `guestIdleMinutes` without that, the inviter's guests end. Guests never skip,
+and they have no member statistics, rankings entry or profile.
+
+Navidrome behaviour guests rely on, read from `navidrome/navidrome` source at v0.64.0 and
+v0.65.0 on 2026-12-17 rather than a documented API. Guests need Navidrome 0.64.0 or later,
+the first that refuses a stream for a track no longer in the share; on an older Navidrome
+the gateway refuses guests with `guest_navidrome_unsupported`. Re-check the table when that
+minimum moves:
+
+| relied on | where |
+|---|---|
+| A stream request reloads the share, refuses it once expired, and refuses a track not in the share or a library the owner cannot read | `server/public/handle_streams.go` `handleStream`, `shareContainsTrack` |
+| A playlist share resolves its tracks from the playlist on every load, so playlist edits show through | `persistence/share_repository.go` `loadMedia` |
+| A stream token's expiry is the share's expiry when the M3U was served; the M3U is public | `server/public/handle_shares.go` `handleM3U` |
+| `updateShare` can change the expiry but not the contents | `core/share.go` |
+| `getShares` lists only the caller's shares, except for an administrator | `persistence/share_repository.go` `selectShare` |
+| `createPlaylist` with `playlistId` and `songId`s replaces the playlist's tracks | `server/subsonic/playlists.go` |
+| `getUser` returns `adminRole` and the user's `folder` list | `server/subsonic/users.go` |
+
+The gateway reads a stream token's `id` claim without verifying it, only to map tracks to
+URLs; Navidrome verifies the token on every stream request.
+
 ## Persistence
 
 SQLite lives below the plugin folder but does not share Navidrome's schema. WAL, foreign keys, one writer lock for compound mutations, and transactional migrations are enabled. Current tables are:
@@ -104,12 +155,16 @@ SQLite lives below the plugin folder but does not share Navidrome's schema. WAL,
 - `room_wishes`
 - `member_stats`
 - `security_audit`
+- `guest_links`
+- `room_guests`
 - `plugin_state`
 - `update_state`
 - `schema_migrations`
 
 Migration v5 adds `rooms.allow_member_skip` (default `1`) and the three community
-tables. Statistics, rankings, levels, and achievements are computed from the
+tables. Migration v6 adds `rooms.guests_enabled` (default `0`),
+`rooms.guest_idle_minutes` (default `10`), `rooms.guest_link_epoch` (default `0`) and
+the two guest tables. Statistics, rankings, levels, and achievements are computed from the
 stored records rather than duplicated in separate tables.
 
 ## Deployment model

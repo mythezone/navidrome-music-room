@@ -25,7 +25,7 @@ func (s *Server) mutationRateMiddleware(next http.Handler) http.Handler {
 		}
 		limiter := s.mutationLimiter
 		code := "mutation_rate_limited"
-		if r.URL.Path == "/api/v1/invites/redeem" {
+		if r.URL.Path == "/api/v1/invites/redeem" || r.URL.Path == "/api/v1/guests/redeem" {
 			limiter = s.inviteLimiter
 			code = "invite_rate_limited"
 		}

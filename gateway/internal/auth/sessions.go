@@ -99,6 +99,20 @@ func (m *SessionManager) Authenticate(ctx context.Context, token string) (domain
 	if err != nil {
 		return domain.Session{}, err
 	}
+	if session.Guest != nil {
+		// A guest stands on their inviter's authorization.
+		if _, allowed := state.User(session.Guest.InvitedBy); !allowed {
+			m.mu.Lock()
+			delete(m.sessions, token)
+			m.mu.Unlock()
+			return domain.Session{}, domain.NewError(403, "guest_ended", "This guest session has ended")
+		}
+		m.mu.Lock()
+		session.ExpiresAt = now.Add(guestSessionTTL)
+		m.sessions[token] = session
+		m.mu.Unlock()
+		return session, nil
+	}
 	pluginUser, allowed := state.User(session.User.Username)
 	if !allowed {
 		m.mu.Lock()
@@ -114,6 +128,69 @@ func (m *SessionManager) Authenticate(ctx context.Context, token string) (domain
 	m.sessions[token] = session
 	m.mu.Unlock()
 	return session, nil
+}
+
+// guestSessionTTL slides on every use. Guests normally end earlier, when
+// their inviter goes idle or someone removes them.
+const guestSessionTTL = 2 * time.Hour
+
+// AddGuest opens a session for a guest. folders is the library scope the
+// guest may search.
+func (m *SessionManager) AddGuest(guest domain.Guest, folders []int) (string, domain.Session, error) {
+	token, err := domain.NewToken()
+	if err != nil {
+		return "", domain.Session{}, err
+	}
+	now := m.now()
+	copied := guest
+	session := domain.Session{
+		ID: token, Guest: &copied, CreatedAt: now, ExpiresAt: now.Add(guestSessionTTL),
+		User: domain.User{Username: guest.Username, DisplayName: guest.DisplayName, MusicFolderIDs: folders},
+	}
+	m.mu.Lock()
+	m.sessions[token] = session
+	m.mu.Unlock()
+	return token, session, nil
+}
+
+// RenameGuest changes the display name every session of a guest carries.
+func (m *SessionManager) RenameGuest(guestID, name string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for token, session := range m.sessions {
+		if session.Guest != nil && session.Guest.GuestID == guestID {
+			guest := *session.Guest
+			guest.DisplayName = name
+			session.Guest = &guest
+			session.User.DisplayName = name
+			m.sessions[token] = session
+		}
+	}
+}
+
+// RevokeGuest ends every session of a guest.
+func (m *SessionManager) RevokeGuest(guestID string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for token, session := range m.sessions {
+		if session.Guest != nil && session.Guest.GuestID == guestID {
+			delete(m.sessions, token)
+		}
+	}
+}
+
+func (m *SessionManager) NavidromePublic() string { return m.navidromePublic }
+
+func (m *SessionManager) GatewayPublic() string { return m.gatewayPublic }
+
+// Allowlisted reports whether the plugin currently authorizes the username.
+func (m *SessionManager) Allowlisted(ctx context.Context, username string) (bool, error) {
+	state, err := m.freshPluginState(ctx, true)
+	if err != nil {
+		return false, err
+	}
+	_, allowed := state.User(username)
+	return allowed, nil
 }
 
 func (m *SessionManager) RequireFreshLease(ctx context.Context) error {

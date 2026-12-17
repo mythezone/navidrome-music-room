@@ -206,6 +206,32 @@ CREATE TABLE member_stats (
 );
 `,
 	},
+	{
+		version: 6,
+		name:    "room_guests",
+		sql: `
+ALTER TABLE rooms ADD COLUMN guests_enabled INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE rooms ADD COLUMN guest_idle_minutes INTEGER NOT NULL DEFAULT 10;
+ALTER TABLE rooms ADD COLUMN guest_link_epoch INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE guest_links (
+    code_hash TEXT PRIMARY KEY,
+    room_id TEXT NOT NULL REFERENCES rooms(room_id) ON DELETE CASCADE,
+    username TEXT NOT NULL COLLATE NOCASE,
+    epoch INTEGER NOT NULL,
+    created_unix_ms INTEGER NOT NULL
+);
+CREATE TABLE room_guests (
+    guest_id TEXT PRIMARY KEY,
+    room_id TEXT NOT NULL REFERENCES rooms(room_id) ON DELETE CASCADE,
+    username TEXT NOT NULL UNIQUE,
+    display_name TEXT NOT NULL,
+    invited_by TEXT NOT NULL COLLATE NOCASE,
+    joined_unix_ms INTEGER NOT NULL,
+    ended_unix_ms INTEGER
+);
+CREATE INDEX idx_room_guests_room ON room_guests(room_id, joined_unix_ms DESC);
+`,
+	},
 }
 
 func Open(ctx context.Context, databasePath, dataDir string) (*Store, error) {

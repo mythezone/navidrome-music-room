@@ -46,7 +46,7 @@ function end(): void {
     <div v-if="store.queue.length" ref="list" class="track-list room-track-list" data-testid="queue-list" @pointermove="move" @pointerup="end" @pointercancel="cancel" @lostpointercapture="cancel">
       <article v-for="(entry, index) in store.queue" :key="entry.queueID" :data-queue-id="entry.queueID" :class="['track-row', 'queue-row', { 'drag-target': draggingID && targetID === entry.queueID }]">
         <button v-if="store.canReorderQueue" class="icon-button drag-handle" :aria-label="t('reorder')" @pointerdown="start($event, entry.queueID)" @keydown.up.prevent="store.moveQueue(index, -1)" @keydown.down.prevent="store.moveQueue(index, 1)"><i aria-hidden="true" class="mdi mdi-drag-vertical" /></button><span v-else class="track-index">{{ index + 1 }}</span>
-        <img v-if="entry.track.coverArtID" :src="store.coverURL(entry.track.coverArtID, 112)" alt="" /><div v-else class="mini-art"><i aria-hidden="true" class="mdi mdi-music-note" /></div>
+        <img v-if="(entry.track.coverArtID) && !store.isGuest" :src="store.coverURL(entry.track.coverArtID, 112)" alt="" /><div v-else class="mini-art"><i aria-hidden="true" class="mdi mdi-music-note" /></div>
         <div class="track-main"><strong>{{ entry.track.title }}</strong><TrackLinks :artist="entry.track.artist" :artist-id="entry.track.artistID" :album="entry.track.album" :album-id="entry.track.albumID" /><small>{{ t('requestedBy', { name: entry.contributorDisplayName || entry.contributorUsername }) }}</small></div>
         <time>{{ formatDuration(entry.track.durationSeconds) }}</time>
         <div class="row-actions"><TrackActions :song="store.toSong(entry.track)" />

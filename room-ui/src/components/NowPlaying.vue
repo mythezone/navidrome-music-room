@@ -75,7 +75,7 @@ watch(() => [store.activeLyricIndex, store.lyrics, lyricsFocus.value, store.imme
     <div class="player-stage">
       <div class="artwork-wrap">
         <button class="artwork-button" :aria-label="t(store.immersive ? 'exitImmersive' : 'immersive')" @click="store.immersive = !store.immersive">
-          <img v-if="store.currentTrack?.coverArtID" class="hero-artwork" :src="store.coverURL(store.currentTrack.coverArtID)" :alt="store.currentTrack.album" />
+          <img v-if="(store.currentTrack?.coverArtID) && !store.isGuest" class="hero-artwork" :src="store.coverURL(store.currentTrack.coverArtID)" :alt="store.currentTrack.album" />
           <span v-else class="hero-artwork artwork-placeholder"><i aria-hidden="true" class="mdi mdi-music-note" /></span>
           <span v-if="store.audioLoading" class="artwork-loader"><span class="spinner" /></span>
         </button>

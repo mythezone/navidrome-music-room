@@ -10,6 +10,8 @@ const (
 	PlaybackPlaying = "playing"
 	PlaybackPaused  = "paused"
 
+	RoleGuest = "guest"
+
 	QueueFIFO       = "fifo"
 	QueueFairRandom = "fair_random"
 )
@@ -28,8 +30,11 @@ type AuthProof struct {
 }
 
 type Session struct {
-	ID         string
-	User       User
+	ID   string
+	User User
+	// Guest is set for an anonymous guest session; User then carries the
+	// guest's synthetic username and the library scope it may search.
+	Guest      *Guest
 	Proof      AuthProof
 	Generation int64
 	CreatedAt  time.Time
@@ -63,20 +68,25 @@ func FreeCapabilities() RoomCapabilities {
 }
 
 type Room struct {
-	AllowMemberSkip  bool             `json:"allowMemberSkip"`
-	RoomID           string           `json:"roomID"`
-	Name             string           `json:"name"`
-	OwnerUsername    string           `json:"ownerUsername"`
-	OwnerDisplayName string           `json:"ownerDisplayName"`
-	Status           string           `json:"status"`
-	QueueLimit       int              `json:"queueLimit"`
-	PlaybackMode     string           `json:"playbackMode"`
-	MusicFolderIDs   []int            `json:"musicFolderIDs"`
-	PreloadNextTrack bool             `json:"preloadNextTrack"`
-	Capabilities     RoomCapabilities `json:"capabilities"`
-	OnlineCount      int              `json:"onlineCount"`
-	CreatedAt        time.Time        `json:"createdAt"`
-	UpdatedAt        time.Time        `json:"updatedAt"`
+	AllowMemberSkip  bool   `json:"allowMemberSkip"`
+	RoomID           string `json:"roomID"`
+	Name             string `json:"name"`
+	OwnerUsername    string `json:"ownerUsername"`
+	OwnerDisplayName string `json:"ownerDisplayName"`
+	Status           string `json:"status"`
+	QueueLimit       int    `json:"queueLimit"`
+	PlaybackMode     string `json:"playbackMode"`
+	MusicFolderIDs   []int  `json:"musicFolderIDs"`
+	PreloadNextTrack bool   `json:"preloadNextTrack"`
+	GuestsEnabled    bool   `json:"guestsEnabled"`
+	GuestIdleMinutes int    `json:"guestIdleMinutes"`
+	// GuestLinkEpoch is mixed into every member's guest link; bumping it
+	// invalidates them all.
+	GuestLinkEpoch int64            `json:"-"`
+	Capabilities   RoomCapabilities `json:"capabilities"`
+	OnlineCount    int              `json:"onlineCount"`
+	CreatedAt      time.Time        `json:"createdAt"`
+	UpdatedAt      time.Time        `json:"updatedAt"`
 }
 
 type Member struct {
@@ -89,6 +99,9 @@ type Member struct {
 	ListeningMode   string             `json:"listeningMode,omitempty"`
 	ListeningStatus string             `json:"listeningStatus,omitempty"`
 	SoloTrack       *NavidromeTrackRef `json:"soloTrack,omitempty"`
+	GuestID         string             `json:"guestID,omitempty"`
+	InvitedBy       string             `json:"invitedBy,omitempty"`
+	InvitedByName   string             `json:"invitedByName,omitempty"`
 	JoinedAt        time.Time          `json:"joinedAt"`
 	LastSeenAt      time.Time          `json:"lastSeenAt"`
 }
@@ -226,6 +239,23 @@ type RoomPermissions struct {
 	CanReorderQueue bool `json:"canReorderQueue"`
 	CanFulfillWish  bool `json:"canFulfillWish"`
 }
+
+// Guest is an anonymous room listener bound to the member who invited them.
+// Live guests are held only in gateway memory; room_guests keeps their record.
+type Guest struct {
+	GuestID       string    `json:"guestID"`
+	RoomID        string    `json:"roomID"`
+	Username      string    `json:"username"`
+	DisplayName   string    `json:"displayName"`
+	InvitedBy     string    `json:"invitedBy"`
+	InvitedByName string    `json:"invitedByName"`
+	ShareID       string    `json:"-"`
+	CreatedAt     time.Time `json:"createdAt"`
+}
+
+// GuestUsernamePrefix starts every synthetic guest username. The rest is a
+// random 128-bit guest ID, so it never matches a member's username.
+const GuestUsernamePrefix = "guest:"
 
 type UpdateNotice struct {
 	CurrentVersion string `json:"currentVersion"`

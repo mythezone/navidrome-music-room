@@ -110,21 +110,25 @@ func (c *NavidromeClient) ValidateTrack(ctx context.Context, proof domain.AuthPr
 	if response.Song == nil || response.Song.ID != requested.ID {
 		return domain.NavidromeTrackRef{}, domain.NewError(404, "track_not_found", "Track is not available to this Navidrome user")
 	}
-	artistID := response.Song.ArtistID
+	return songRef(*response.Song, requested), nil
+}
+
+func songRef(song subsonicSong, requested domain.NavidromeTrackRef) domain.NavidromeTrackRef {
+	artistID := song.ArtistID
 	if artistID == "" {
 		artistID = requested.ArtistID
 	}
 	return domain.NavidromeTrackRef{
-		ID:              response.Song.ID,
+		ID:              song.ID,
 		MusicFolderID:   requested.MusicFolderID,
-		AlbumID:         response.Song.AlbumID,
+		AlbumID:         song.AlbumID,
 		ArtistID:        artistID,
-		Title:           response.Song.Title,
-		Artist:          response.Song.Artist,
-		Album:           response.Song.Album,
-		DurationSeconds: response.Song.Duration,
-		CoverArtID:      response.Song.CoverArt,
-	}, nil
+		Title:           song.Title,
+		Artist:          song.Artist,
+		Album:           song.Album,
+		DurationSeconds: song.Duration,
+		CoverArtID:      song.CoverArt,
+	}
 }
 
 func (c *NavidromeClient) authQuery(proof domain.AuthProof) url.Values {
@@ -139,29 +143,43 @@ func (c *NavidromeClient) authQuery(proof domain.AuthProof) url.Values {
 }
 
 func (c *NavidromeClient) request(ctx context.Context, method string, query url.Values) (subsonicResponse, error) {
-	endpoint := *c.baseURL
-	endpoint.Path = strings.TrimRight(endpoint.Path, "/") + "/rest/" + method + ".view"
-	endpoint.RawQuery = query.Encode()
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint.String(), nil)
-	if err != nil {
-		return subsonicResponse{}, err
-	}
-	request.Header.Set("Accept", "application/json")
-	response, err := c.client.Do(request)
-	if err != nil {
-		return subsonicResponse{}, domain.NewError(502, "navidrome_unavailable", "Navidrome authentication service is unavailable")
-	}
-	defer response.Body.Close()
-	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		return subsonicResponse{}, domain.ErrorWithDetails(502, "navidrome_bad_response", "Navidrome returned an unexpected HTTP response", map[string]int{"status": response.StatusCode})
-	}
-	body, err := io.ReadAll(io.LimitReader(response.Body, 2<<20))
+	body, err := c.requestBody(ctx, method, query)
 	if err != nil {
 		return subsonicResponse{}, err
 	}
 	var envelope subsonicEnvelope
 	if err := json.Unmarshal(body, &envelope); err != nil {
 		return subsonicResponse{}, domain.NewError(502, "navidrome_bad_response", "Navidrome returned malformed JSON")
+	}
+	return envelope.Response, nil
+}
+
+// requestBody performs an OpenSubsonic call and returns the body once
+// Navidrome has answered status "ok".
+func (c *NavidromeClient) requestBody(ctx context.Context, method string, query url.Values) ([]byte, error) {
+	endpoint := *c.baseURL
+	endpoint.Path = strings.TrimRight(endpoint.Path, "/") + "/rest/" + method + ".view"
+	endpoint.RawQuery = query.Encode()
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+	request.Header.Set("Accept", "application/json")
+	response, err := c.client.Do(request)
+	if err != nil {
+		return nil, domain.NewError(502, "navidrome_unavailable", "Navidrome authentication service is unavailable")
+	}
+	defer response.Body.Close()
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		return nil, domain.ErrorWithDetails(502, "navidrome_bad_response", "Navidrome returned an unexpected HTTP response", map[string]int{"status": response.StatusCode})
+	}
+	body, err := io.ReadAll(io.LimitReader(response.Body, 8<<20))
+	if err != nil {
+		return nil, err
+	}
+	var envelope subsonicEnvelope
+	if err := json.Unmarshal(body, &envelope); err != nil {
+		return nil, domain.NewError(502, "navidrome_bad_response", "Navidrome returned malformed JSON")
 	}
 	if envelope.Response.Status != "ok" {
 		message := "Navidrome rejected the request"
@@ -176,9 +194,9 @@ func (c *NavidromeClient) request(ctx context.Context, method string, query url.
 		if method != "getUser" && (code == 70 || code == 0) {
 			status = 404
 		}
-		return subsonicResponse{}, domain.ErrorWithDetails(status, "navidrome_request_rejected", message, map[string]int{"subsonicCode": code})
+		return nil, domain.ErrorWithDetails(status, "navidrome_request_rejected", message, map[string]int{"subsonicCode": code})
 	}
-	return envelope.Response, nil
+	return body, nil
 }
 
 func validateProof(proof domain.AuthProof) error {

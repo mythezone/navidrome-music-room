@@ -8,6 +8,13 @@ describe('room share links', () => {
       gatewayPrefix: '/music-room',
       roomID: '0123456789abcdef0123456789abcdef',
       invitation: 'secret token',
+      guestLink: '',
+    })
+  })
+
+  it('reads a guest invitation from the fragment', () => {
+    expect(routeContext('/join/0123456789abcdef0123456789abcdef/', '#guest=abc')).toMatchObject({
+      roomID: '0123456789abcdef0123456789abcdef', invitation: '', guestLink: 'abc',
     })
   })
 

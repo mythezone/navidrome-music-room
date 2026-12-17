@@ -441,7 +441,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', closePopoverOnEsca
           <div v-if="store.filteredPlaylists.length" class="playlist-grid" data-testid="catalog-playlist-grid">
             <article v-for="playlist in store.filteredPlaylists" :key="playlist.id" class="playlist-card-wrap">
               <button type="button" class="playlist-card-open" :aria-label="`${t('openPlaylist')} ${playlist.name}`" @click="store.openCatalogPlaylist(playlist)">
-                <img v-if="playlist.coverArt" class="playlist-thumb" :src="store.coverURL(playlist.coverArt, 160)" alt="" loading="lazy" />
+                <img v-if="(playlist.coverArt) && !store.isGuest" class="playlist-thumb" :src="store.coverURL(playlist.coverArt, 160)" alt="" loading="lazy" />
                 <span v-else class="playlist-icon"><i aria-hidden="true" class="mdi mdi-playlist-music" /></span>
                 <span class="playlist-card-meta">
                   <strong>{{ playlist.name }}</strong>
@@ -506,7 +506,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', closePopoverOnEsca
 
         <div v-if="visibleSongs.length" data-testid="catalog-song-list">
           <div v-for="song in visibleSongs" :key="song.id" :class="['catalog-track', 'catalog-track--result', { 'catalog-track--solo': store.isSoloMode }]">
-            <img v-if="song.coverArt" :src="store.coverURL(song.coverArt, 120)" alt="" loading="lazy" />
+            <img v-if="(song.coverArt) && !store.isGuest" :src="store.coverURL(song.coverArt, 120)" alt="" loading="lazy" />
             <span v-else class="catalog-track__fallback"><i aria-hidden="true" class="mdi mdi-music-note" /></span>
             <div>
               <div class="catalog-track__title-row">
@@ -659,7 +659,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', closePopoverOnEsca
               @keydown.space.prevent="openAlbumCard(album, $event)"
             >
               <span class="catalog-album-card__cover">
-                <img v-if="album.coverArt" :src="store.coverURL(album.coverArt, 320)" alt="" loading="lazy" />
+                <img v-if="(album.coverArt) && !store.isGuest" :src="store.coverURL(album.coverArt, 320)" alt="" loading="lazy" />
                 <span v-else class="catalog-cover-placeholder"><i aria-hidden="true" class="mdi mdi-album" /></span>
               </span>
               <strong>{{ album.name }}</strong>
@@ -773,7 +773,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', closePopoverOnEsca
           </header>
 
           <div class="catalog-album-dialog__hero">
-            <img v-if="store.albumPopover.coverArt" :src="store.coverURL(store.albumPopover.coverArt, 320)" :alt="store.albumPopover.name" />
+            <img v-if="(store.albumPopover.coverArt) && !store.isGuest" :src="store.coverURL(store.albumPopover.coverArt, 320)" :alt="store.albumPopover.name" />
             <span v-else class="catalog-cover-placeholder"><i aria-hidden="true" class="mdi mdi-album" /></span>
             <div>
               <span>

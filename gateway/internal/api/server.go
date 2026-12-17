@@ -37,13 +37,15 @@ type Server struct {
 	mutationLimiter *rateLimiter
 	inviteLimiter   *rateLimiter
 	chatLimiter     *rateLimiter
+	guests          *guestRegistry
+	broker          *auth.GuestBroker
 	updateChecks    chan struct{}
 	idempotency     *idempotencyCache
 	updater         *updatemanager.Manager
 	restart         func()
 }
 
-func NewServer(cfg config.Config, storage *store.Store, sessions *auth.SessionManager, logger *slog.Logger) (*Server, error) {
+func NewServer(cfg config.Config, storage *store.Store, sessions *auth.SessionManager, broker *auth.GuestBroker, logger *slog.Logger) (*Server, error) {
 	updater, err := updatemanager.NewManager(updatemanager.Config{
 		Repository: cfg.ReleaseRepository, CurrentVersion: cfg.Version, DataDir: cfg.DataDir,
 		CosignBinary: cfg.CosignBinary, TrustedRoot: cfg.SigstoreTrustedRoot, IdentityRegex: cfg.UpdateIdentity,
@@ -57,8 +59,14 @@ func NewServer(cfg config.Config, storage *store.Store, sessions *auth.SessionMa
 		mutationLimiter: newRateLimiter(120, time.Minute), inviteLimiter: newRateLimiter(30, time.Minute),
 		chatLimiter: newRateLimiter(20, time.Minute), updateChecks: make(chan struct{}, 1),
 		idempotency: newIdempotencyCache(15*time.Minute, 2048), updater: updater,
+		guests: newGuestRegistry(), broker: broker,
 	}
 	server.hub = realtime.NewHub(cfg.EmptyRoomPauseDelay, server.pauseForEmpty, logger)
+	server.hub.SetObserver(func(roomID string, event domain.Event) {
+		if event.Type == "queue" || event.Type == "playback" {
+			server.guests.markDirty(roomID)
+		}
+	})
 	server.upgrader = websocket.Upgrader{
 		HandshakeTimeout: 8 * time.Second,
 		ReadBufferSize:   4096, WriteBufferSize: 16384,
@@ -89,6 +97,7 @@ func (s *Server) routes() {
 	s.mux.Handle("GET /assets/", roomui.Handler())
 	s.mux.HandleFunc("GET /join/{room_id}", s.redirectRoomUI)
 	s.mux.Handle("GET /join/{room_id}/", roomui.Handler())
+	s.mux.HandleFunc("GET /join/guest/{code}", s.redirectGuestLink)
 	s.mux.HandleFunc("GET /api/v1/discovery", s.discovery)
 	s.mux.HandleFunc("POST /internal/v1/plugin-sync", s.pluginSync)
 	s.mux.HandleFunc("POST /api/v1/auth/exchange", s.authExchange)
@@ -104,6 +113,13 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/v1/rooms/{room_id}/invites", s.createInvite)
 	s.mux.HandleFunc("DELETE /api/v1/rooms/{room_id}/invites/{invite_id}", s.revokeInvite)
 	s.mux.HandleFunc("POST /api/v1/invites/redeem", s.redeemInvite)
+	s.mux.HandleFunc("POST /api/v1/guests/redeem", s.redeemGuest)
+	s.mux.HandleFunc("GET /api/v1/rooms/{room_id}/guest-link", s.getGuestLink)
+	s.mux.HandleFunc("DELETE /api/v1/rooms/{room_id}/guests", s.endAllGuests)
+	s.mux.HandleFunc("DELETE /api/v1/rooms/{room_id}/guests/{guest_id}", s.removeGuest)
+	s.mux.HandleFunc("GET /api/v1/rooms/{room_id}/guest/media", s.guestMedia)
+	s.mux.HandleFunc("PUT /api/v1/rooms/{room_id}/guest/name", s.renameGuest)
+	s.mux.HandleFunc("GET /api/v1/rooms/{room_id}/guest/subsonic/{method}", s.guestMetadata)
 	s.mux.HandleFunc("GET /api/v1/rooms/{room_id}/members", s.listMembers)
 	s.mux.HandleFunc("PUT /api/v1/rooms/{room_id}/presence", s.updatePresence)
 	s.mux.HandleFunc("DELETE /api/v1/rooms/{room_id}/members/{username}", s.removeMember)
@@ -172,7 +188,7 @@ func (s *Server) RunClock(ctx context.Context) {
 		case <-ticker.C:
 			ticks++
 			if ticks%15 == 0 {
-				if err := s.store.IncrementStay(ctx, s.hub.AllRoomsOnlineUsers(), 15); err != nil {
+				if err := s.store.IncrementStay(ctx, s.membersOnlineEverywhere(), 15); err != nil {
 					s.logger.Error("member stay accounting failed", "error", err)
 				}
 			}
@@ -182,7 +198,7 @@ func (s *Server) RunClock(ctx context.Context) {
 				continue
 			}
 			for _, roomID := range roomIDs {
-				state, changed, err := s.store.AdvanceFinished(ctx, roomID, s.hub.OnlineUsers(roomID))
+				state, changed, err := s.store.AdvanceFinished(ctx, roomID, s.withoutGuests(s.hub.OnlineUsers(roomID)))
 				if err != nil {
 					s.logger.Error("playback clock advance failed", "room_id", roomID, "error", err)
 					continue
@@ -235,6 +251,16 @@ func (s *Server) requireRoomAccess(r *http.Request, requireMember bool) (domain.
 	if err != nil {
 		return domain.Session{}, domain.Room{}, nil, err
 	}
+	if session.Guest != nil {
+		member, err := s.guestRoomMember(session, roomID)
+		if err != nil {
+			return domain.Session{}, domain.Room{}, nil, err
+		}
+		if !room.GuestsEnabled {
+			return domain.Session{}, domain.Room{}, nil, domain.NewError(403, "guests_disabled", "Guests are disabled in this room")
+		}
+		return session, room, &member, nil
+	}
 	member, memberErr := s.store.ActiveMember(r.Context(), roomID, session.User.Username)
 	if memberErr == nil {
 		return session, room, &member, nil
@@ -245,7 +271,25 @@ func (s *Server) requireRoomAccess(r *http.Request, requireMember bool) (domain.
 	return domain.Session{}, domain.Room{}, nil, memberErr
 }
 
+// membersOnlineEverywhere is the hub's online set per room without guests.
+func (s *Server) membersOnlineEverywhere() map[string][]string {
+	all := s.hub.AllRoomsOnlineUsers()
+	for roomID, users := range all {
+		kept := users[:0]
+		for _, username := range users {
+			if !s.guests.isGuest(username) {
+				kept = append(kept, username)
+			}
+		}
+		all[roomID] = kept
+	}
+	return all
+}
+
 func requireManager(session domain.Session, room domain.Room) error {
+	if session.Guest != nil {
+		return domain.NewError(403, "room_manager_required", "Room owner or Navidrome administrator permission is required")
+	}
 	if session.User.Admin || domain.EqualUsername(session.User.Username, room.OwnerUsername) {
 		return nil
 	}

@@ -253,7 +253,7 @@ func TestCollaborativeMigrationPreservesExistingRoom(t *testing.T) {
 		t.Fatalf("skip setting did not persist: %+v %v", room, err)
 	}
 	summary, err := storage.Diagnostics(t.Context())
-	if err != nil || summary.SchemaVersion != 5 {
+	if err != nil || summary.SchemaVersion != migrations[len(migrations)-1].version {
 		t.Fatalf("migration version: %+v %v", summary, err)
 	}
 	for _, table := range []string{"chat_messages", "room_wishes", "member_stats"} {
@@ -617,5 +617,111 @@ func TestPlaybackSnapshotAdvancesAnchorWithPosition(t *testing.T) {
 	}
 	if paused.PositionSeconds < 24.5 || paused.PositionSeconds > 26.5 {
 		t.Fatalf("expected paused position near 25s, got %v", paused.PositionSeconds)
+	}
+}
+
+// openAtVersion builds a database with the migrations up to version, as an
+// older gateway would have left it.
+func openAtVersion(t *testing.T, version int) (*sql.DB, string, string) {
+	t.Helper()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "rooms.sqlite3")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(`CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_unix_ms INTEGER NOT NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	for _, migration := range migrations {
+		if migration.version > version {
+			break
+		}
+		if _, err = db.Exec(migration.sql); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = db.Exec("INSERT INTO schema_migrations VALUES (?, ?, 0)", migration.version, migration.name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return db, path, dir
+}
+
+func TestGuestMigrationFromV5(t *testing.T) {
+	db, path, dir := openAtVersion(t, 5)
+	if _, err := db.Exec(`INSERT INTO rooms(room_id,name,owner_username,owner_display_name,status,queue_limit,playback_mode,music_folder_ids_json,created_unix_ms,updated_unix_ms) VALUES ('legacy-room-12345','Legacy','owner','Owner','open',20,'fifo','[1]',0,0)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	storage, err := Open(t.Context(), path, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	room, err := storage.GetRoom(t.Context(), "legacy-room-12345")
+	if err != nil || room.GuestsEnabled || room.GuestIdleMinutes != 10 || room.GuestLinkEpoch != 0 {
+		t.Fatalf("v5 room did not gain guest defaults: %+v %v", room, err)
+	}
+	if err = storage.SaveGuestLink(t.Context(), "hash", room.RoomID, "owner", 0); err != nil {
+		t.Fatal(err)
+	}
+	guest := domain.Guest{GuestID: "g1", RoomID: room.RoomID, Username: domain.GuestUsernamePrefix + "g1", DisplayName: "Robin", InvitedBy: "owner", CreatedAt: time.Now()}
+	if err = storage.RecordGuest(t.Context(), guest); err != nil {
+		t.Fatal(err)
+	}
+	storage.Close()
+
+	// Rollback: the guest schema only adds, so a 1.4.0 gateway (schema 5)
+	// keeps working on a migrated database; restoring the pre-migration
+	// backup removes the guest tables as well.
+	db, err = sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err = db.Exec(`INSERT INTO rooms(room_id,name,owner_username,owner_display_name,status,queue_limit,playback_mode,music_folder_ids_json,preload_next_track,allow_member_skip,created_unix_ms,updated_unix_ms) VALUES ('newer-room-12345','Old gateway','owner','Owner','open',20,'fifo','[1]',1,1,0,0)`); err != nil {
+		t.Fatalf("a schema 5 insert fails on the migrated database: %v", err)
+	}
+	if _, err = db.Exec(`DELETE FROM rooms WHERE room_id = 'legacy-room-12345'`); err != nil {
+		t.Fatal(err)
+	}
+	backups, err := filepath.Glob(filepath.Join(dir, "backups", "*pre-migration.sqlite3"))
+	if err != nil || len(backups) != 1 {
+		t.Fatalf("expected pre-migration backup: %v %v", backups, err)
+	}
+	backup, err := sql.Open("sqlite", backups[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer backup.Close()
+	var version int
+	if err = backup.QueryRow("SELECT MAX(version) FROM schema_migrations").Scan(&version); err != nil || version != 5 {
+		t.Fatalf("backup is not the v5 database: %d %v", version, err)
+	}
+}
+
+func TestGuestRecordAttributesToInviter(t *testing.T) {
+	storage, _ := openTestStore(t)
+	room := createTestRoom(t, storage)
+	guest := domain.Guest{GuestID: "g1", RoomID: room.RoomID, Username: domain.GuestUsernamePrefix + "g1", DisplayName: "Robin", InvitedBy: "admin", CreatedAt: time.Now()}
+	if err := storage.RecordGuest(t.Context(), guest); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := storage.AddChat(t.Context(), domain.ChatMessage{MessageID: "m1", RoomID: room.RoomID, SenderUsername: guest.Username, SenderDisplayName: "Robin", MessageType: "chat", Body: "hi", CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := storage.EndGuests(t.Context(), guest.GuestID); err != nil {
+		t.Fatal(err)
+	}
+	var inviter string
+	var ended sql.NullInt64
+	err := storage.db.QueryRow(`SELECT g.invited_by, g.ended_unix_ms FROM chat_messages c JOIN room_guests g ON g.username = c.sender_username WHERE c.message_id = 'm1'`).Scan(&inviter, &ended)
+	if err != nil || inviter != "admin" || !ended.Valid {
+		t.Fatalf("guest chat is not attributable to the inviter: %q %v %v", inviter, ended, err)
+	}
+	var stats int
+	if err = storage.db.QueryRow("SELECT COUNT(*) FROM member_stats WHERE username = ?", guest.Username).Scan(&stats); err != nil || stats != 0 {
+		t.Fatalf("guest has member statistics: %d %v", stats, err)
 	}
 }

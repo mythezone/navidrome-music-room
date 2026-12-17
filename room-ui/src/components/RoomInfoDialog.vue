@@ -53,7 +53,10 @@ function openRank(kind: string, item: MediaStat): void {
   else if (kind === 'topAlbums') void store.navigateAlbum(item.name, item.id.includes(':') ? undefined : item.id)
   else void store.openReference({ kind: 'track', id: item.id, title: item.name, artist: item.artist })
 }
-function remove(member: Member): void { if (window.confirm(t('confirmRemove', { name: member.displayName || member.username }))) void store.removeMember(member) }
+function remove(member: Member): void {
+  if (!window.confirm(t('confirmRemove', { name: member.displayName || member.username }))) return
+  void (member.role === 'guest' ? store.removeGuest(member) : store.removeMember(member))
+}
 async function submitWish(): Promise<void> {
   submitting.value = true
   try { if (await store.createWish({ ...wishForm.value, title: wishForm.value.title.trim() })) { wishForm.value = { kind: 'track', title: '', artist: '', reason: '' }; status.value = 'pending' } }
@@ -93,12 +96,13 @@ function deleteWish(id: string): void { if (window.confirm(t('confirmDelete'))) 
         <ul class="member-list">
           <li v-for="member in store.members.filter(item => item.online === online)" :key="member.username" class="member-list-item">
             <div class="member-row-main">
-              <button class="member-summary" @click="store.profileUsername = member.username">
+              <button class="member-summary" @click="member.role !== 'guest' && (store.profileUsername = member.username)">
                 <span :class="['member-dot', { offline: !member.online }]" />
                 <span class="user-avatar">{{ (member.displayName || member.username).slice(0, 1) }}</span>
                 <span>
                   {{ member.displayName || member.username }}
-                  <small>@{{ member.username }}</small>
+                  <small v-if="member.role === 'guest'">{{ t('guestOf', { name: member.invitedByName || member.invitedBy || '' }) }}</small>
+                  <small v-else>@{{ member.username }}</small>
                 </span>
                 <span v-if="member.online" :class="['listening-chip', member.listeningMode === 'solo' ? 'listening-chip--solo' : 'listening-chip--together']">
                   <i aria-hidden="true" :class="['mdi', member.listeningMode === 'solo' ? 'mdi-headphones' : 'mdi-account-music-outline']" />
@@ -106,10 +110,10 @@ function deleteWish(id: string): void { if (window.confirm(t('confirmDelete'))) 
                 </span>
                 <span class="role-badge">{{ t(member.role) }}</span>
               </button>
-              <button v-if="store.canManage && member.role !== 'owner' && !store.sameUser(member.username)" class="icon-button danger" :aria-label="t('remove')" @click="remove(member)"><i aria-hidden="true" class="mdi mdi-account-remove-outline" /></button>
+              <button v-if="member.role === 'guest' ? store.canRemoveGuest(member) : store.canManage && member.role !== 'owner' && !store.sameUser(member.username)" class="icon-button danger" :aria-label="t('remove')" @click="remove(member)"><i aria-hidden="true" class="mdi mdi-account-remove-outline" /></button>
             </div>
             <div v-if="member.online && member.listeningMode === 'solo' && member.soloTrack" class="member-solo-card" data-testid="member-solo-card">
-              <img v-if="member.soloTrack.coverArtID" :src="store.coverURL(member.soloTrack.coverArtID, 96)" alt="" />
+              <img v-if="(member.soloTrack.coverArtID) && !store.isGuest" :src="store.coverURL(member.soloTrack.coverArtID, 96)" alt="" />
               <span v-else class="mini-art mini-art--xs"><i aria-hidden="true" class="mdi mdi-music-note" /></span>
               <div class="member-solo-card__meta">
                 <button type="button" class="text-link member-solo-card__title" @click="store.actOnMemberTrack(member.soloTrack)">
